@@ -1498,17 +1498,15 @@ class Carm:
             self.__wait_task(res.get("task_key"))
         return res.get("recv") == "Task_Recieve"
 
-    def move_flow_pose(self, target_pos, line_theta_weight=0.5, accuracy=0.0001, move_line=False, is_sync=True, tool=0, speed: float=100) -> bool:
+    def move_flow_pose(self, target_pos, line_gain_threshold=0.3, accuracy=0.0001, is_sync=True, tool=0, speed: float=100) -> bool:
         """
         笛卡尔雅可比迭代运动（TASK_FLOW）
 
         :param target_pos: list, 目标位姿 [x, y, z, qx, qy, qz, qw]
 
-        :param line_theta_weight: float, 位置与姿态的权重（0~1）
+        :param line_gain_threshold: float, 直线命令可完成度阈值（缺省 0.3，低于该值时向直扑方向放松）
 
         :param accuracy: float, 收敛精度
-
-        :param move_line: bool, 是否直线运动
 
         :param is_sync: bool, 是否同步等待
 
@@ -1520,7 +1518,7 @@ class Carm:
             return False
         if not self.__check_normalized(target_pos):
             return False
-        line_theta_weight = self.__clip(line_theta_weight, 0, 1)
+        line_gain_threshold = self.__clip(line_gain_threshold, 0, 1)
         accuracy = self.__clip(accuracy, 1e-6, 1.0)  # 最小精度限制，避免过小导致计算问题
         res = self.request({
             "command": "webRecieveTasks",
@@ -1535,8 +1533,7 @@ class Carm:
             },
             "params": {
                 "accuracy": accuracy,
-                "line_theta_weight": line_theta_weight,
-                "use_line": move_line
+                "line_gain_threshold": line_gain_threshold
             }
         })
         if is_sync and res.get("recv") == "Task_Recieve":
@@ -2795,7 +2792,8 @@ class Carm:
         self.low_state_data = res
         return res.get("recv") == "Task_Recieve", self._low_state
 
-    def low_mit_command(self, pos, vel, tau, kp, kd) -> tuple:
+    def low_mit_command(self, pos, vel, tau, kp, kd,
+                        m_force=0.0, c_force=0.0, g_force=0.0, fric_force=0.0) -> tuple:
         """
         发送底层MIT综合控制指令并获取硬件状态
 
@@ -2808,6 +2806,14 @@ class Carm:
         :param kp: list, 关节刚度参数
 
         :param kd: list, 关节阻尼参数
+
+        :param m_force: float, 惯性补偿力矩叠加系数 (可选，缺省 0)
+
+        :param c_force: float, 科氏补偿力矩叠加系数 (可选，缺省 0)
+
+        :param g_force: float, 重力补偿力矩叠加系数 (可选，缺省 0)
+
+        :param fric_force: float, 摩擦补偿力矩叠加系数 (可选，缺省 0)
 
         :return: tuple, (success: bool, low_state: dict)
         """
@@ -2827,11 +2833,14 @@ class Carm:
                 return False, self._low_state
         res = self.request({"command": "MITCommand", "arm_index": self.arm_index,
                            "joint_pos": pos, "joint_vel": vel,
-                           "joint_tau": list(tau), "Kp": list(kp), "Kd": list(kd)})
+                           "joint_tau": list(tau), "Kp": list(kp), "Kd": list(kd),
+                           "m_force": m_force, "c_force": c_force,
+                           "g_force": g_force, "fric_force": fric_force})
         self.low_state_data = res
         return res.get("recv") == "Task_Recieve", self._low_state
 
-    def low_pf_command(self, pos, vel, tau) -> tuple:
+    def low_pf_command(self, pos, vel, tau,
+                       m_force=0.0, c_force=0.0, g_force=0.0, fric_force=0.0) -> tuple:
         """
         发送底层位置力矩(PF)混合控制指令并获取硬件状态
 
@@ -2840,6 +2849,14 @@ class Carm:
         :param vel: list, 目标关节速度 (rad/s)
 
         :param tau: list, 目标前馈力矩 (N·m)
+
+        :param m_force: float, 惯性补偿力矩叠加系数 (可选，缺省 0)
+
+        :param c_force: float, 科氏补偿力矩叠加系数 (可选，缺省 0)
+
+        :param g_force: float, 重力补偿力矩叠加系数 (可选，缺省 0)
+
+        :param fric_force: float, 摩擦补偿力矩叠加系数 (可选，缺省 0)
 
         :return: tuple, (success: bool, low_state: dict)
         """
@@ -2856,15 +2873,26 @@ class Carm:
                 print(f"Error: {name} 维度({len(arr)})与臂自由度({dof})不一致")
                 return False, self._low_state
         res = self.request({"command": "PFCommand", "arm_index": self.arm_index,
-                           "joint_pos": pos, "joint_vel": vel, "joint_tau": list(tau)})
+                           "joint_pos": pos, "joint_vel": vel, "joint_tau": list(tau),
+                           "m_force": m_force, "c_force": c_force,
+                           "g_force": g_force, "fric_force": fric_force})
         self.low_state_data = res
         return res.get("recv") == "Task_Recieve", self._low_state
 
-    def low_current_command(self, tau) -> tuple:
+    def low_current_command(self, tau,
+                            m_force=0.0, c_force=0.0, g_force=0.0, fric_force=0.0) -> tuple:
         """
         发送底层力矩(Current)指令并获取硬件状态
 
         :param tau: list, 目标关节力矩 (N·m)
+
+        :param m_force: float, 惯性补偿力矩叠加系数 (可选，缺省 0)
+
+        :param c_force: float, 科氏补偿力矩叠加系数 (可选，缺省 0)
+
+        :param g_force: float, 重力补偿力矩叠加系数 (可选，缺省 0)
+
+        :param fric_force: float, 摩擦补偿力矩叠加系数 (可选，缺省 0)
 
         :return: tuple, (success: bool, low_state: dict)
         """
@@ -2875,7 +2903,9 @@ class Carm:
             print(f"Error: tau 维度({len(tau)})与臂自由度({dof})不一致")
             return False, self._low_state
         res = self.request({"command": "CURRENTCommand", "arm_index": self.arm_index,
-                           "joint_tau": list(tau)})
+                           "joint_tau": list(tau),
+                           "m_force": m_force, "c_force": c_force,
+                           "g_force": g_force, "fric_force": fric_force})
         self.low_state_data = res
         return res.get("recv") == "Task_Recieve", self._low_state
 

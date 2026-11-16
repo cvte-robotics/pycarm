@@ -132,7 +132,7 @@ class CArmSingleCol:
         while self._impl.is_connected():
             status = self._impl._arm_state
             if status.get("arm_dof", 0) == 6 \
-                    and "A3" in status.get("arm_name", ""):
+                    and "A" in status.get("arm_name", ""):
                 return True
             if time.monotonic() - before > 0.04:
                 break
@@ -817,18 +817,19 @@ class CArmSingleCol:
         """
         return _to_int(self._impl.move_pose_traj(target_pos, eeff_pos, stamps, is_sync))
 
-    def move_flow_pose(self, target_pos: list, line_theta_weight: float = 0.5,
-                       accuracy: float = 0.0001, is_sync: bool = True) -> int:
+    def move_flow_pose(self, target_pos: list, line_gain_threshold: float = 0.3,
+                       accuracy: float = 0.0001,
+                       is_sync: bool = True) -> int:
         """执行连续位姿运动。
 
         :param target_pos: [输入] 目标位姿或位姿轨迹[x,y,z,qx,qy,qz,qw]；位置单位m，姿态为归一化四元数。
-        :param line_theta_weight: [输入] 直线运动姿态插值权重。
+        :param line_gain_threshold: [输入] 直线命令可完成度阈值（缺省 0.3，低于该值时向直扑方向放松）。
         :param accuracy: [输入] 路径精度阈值；单位m。
         :param is_sync: [输入] 是否同步等待任务完成。
         :return: int，1表示成功，-1表示失败。
         """
         return _to_int(self._impl.move_flow_pose(
-            target_pos, line_theta_weight, accuracy, False, is_sync))
+            target_pos, line_gain_threshold, accuracy, is_sync))
 
     # ------------------------------------------------------------------ #
     #  示教 / 轨迹复现
@@ -1196,7 +1197,7 @@ class CArmSingleCol:
         return _to_int(ok)
 
     def low_mit_command(self, pos: list, vel: list, tau: list,
-                        kp: list, kd: list, data: dict) -> int:
+                        kp: list, kd: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
         """发送底层 MIT 位置、速度和力矩综合控制指令。
 
         :param pos: [输入] 目标关节位置，长度=dof；单位rad。
@@ -1204,38 +1205,50 @@ class CArmSingleCol:
         :param tau: [输入] 前馈关节力矩，长度=dof；单位Nm。
         :param kp: [输入] 关节位置刚度系数，长度=dof；单位Nm/rad。
         :param kd: [输入] 关节速度阻尼系数，长度=dof；单位Nm·s/rad。
+        :param m_force: [输入] 惯性补偿力矩叠加系数，可选，缺省0。
+        :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
+        :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
+        :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
         :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
         :return: 1 表示成功，-1 表示失败。
         """
-        ok, low = self._impl.low_mit_command(pos, vel, tau, kp, kd)
+        ok, low = self._impl.low_mit_command(pos, vel, tau, kp, kd, m_force, c_force, g_force, fric_force)
         if isinstance(data, dict):
             data.clear()
             data.update(low if isinstance(low, dict) else {})
         return _to_int(ok)
 
-    def low_pf_command(self, pos: list, vel: list, tau: list, data: dict) -> int:
+    def low_pf_command(self, pos: list, vel: list, tau: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
         """发送底层位置/力矩（PF）混合控制指令。
 
         :param pos: [输入] 目标关节位置，长度=dof；单位rad。
         :param vel: [输入] 目标关节速度，长度=dof；单位rad/s。
         :param tau: [输入] 前馈关节力矩，长度=dof；单位Nm。
+        :param m_force: [输入] 惯性补偿力矩叠加系数，可选，缺省0。
+        :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
+        :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
+        :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
         :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
         :return: 1 表示成功，-1 表示失败。
         """
-        ok, low = self._impl.low_pf_command(pos, vel, tau)
+        ok, low = self._impl.low_pf_command(pos, vel, tau, m_force, c_force, g_force, fric_force)
         if isinstance(data, dict):
             data.clear()
             data.update(low if isinstance(low, dict) else {})
         return _to_int(ok)
 
-    def low_current_command(self, tau: list, data: dict) -> int:
+    def low_current_command(self, tau: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
         """发送底层 Current 关节力矩控制指令。
 
         :param tau: [输入] 目标关节力矩，长度=dof；单位Nm。
+        :param m_force: [输入] 惯性补偿力矩叠加系数，可选，缺省0。
+        :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
+        :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
+        :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
         :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
         :return: 1 表示成功，-1 表示失败。
         """
-        ok, low = self._impl.low_current_command(tau)
+        ok, low = self._impl.low_current_command(tau, m_force, c_force, g_force, fric_force)
         if isinstance(data, dict):
             data.clear()
             data.update(low if isinstance(low, dict) else {})
@@ -1514,9 +1527,9 @@ class CArmDualBot:
             status_l = self._left._impl._arm_state
             status_r = self._right._impl._arm_state
             if status_l.get("arm_dof", 0) == 7 \
-                    and "D3" in status_l.get("arm_name", "") \
+                    and "D" in status_l.get("arm_name", "") \
                     and status_r.get("arm_dof", 0) == 7 \
-                    and "D3" in status_r.get("arm_name", ""):
+                    and "D" in status_r.get("arm_name", ""):
                 return True
             if time.monotonic() - before > 0.04:
                 break
@@ -1957,6 +1970,16 @@ class CArmDualBot:
         """
         return self._left.get_motor_temperature()
 
+    def set_left_drag_params(self, torque_factor: list,
+                             friction_compensation_factor: list) -> int:
+        """设置左臂拖动参数。
+
+        :param torque_factor: [输入] 左臂拖动转矩缩放系数，长度=dof。
+        :param friction_compensation_factor: [输入] 左臂摩擦补偿系数，长度=dof。
+        :return: int，1表示成功，-1表示失败。
+        """
+        return self._left.set_drag_params(torque_factor, friction_compensation_factor)
+
     def get_left_drag_param(self) -> list:
         """获取左臂拖动参数。
 
@@ -2332,18 +2355,18 @@ class CArmDualBot:
         return self._left.move_pose_traj(target_pos, eeff_pos, stamps, is_sync)
 
     def move_left_flow_pose(self, target_pos: list,
-                            line_theta_weight: float = 0.5,
+                            line_gain_threshold: float = 0.3,
                             accuracy: float = 0.0001,
                             is_sync: bool = True) -> int:
         """执行左臂连续位姿运动。
 
         :param target_pos: [输入] 目标位姿或位姿轨迹[x,y,z,qx,qy,qz,qw]；位置单位m，姿态为归一化四元数。
-        :param line_theta_weight: [输入] 直线运动姿态插值权重。
+        :param line_gain_threshold: [输入] 直线命令可完成度阈值（缺省 0.3，低于该值时向直扑方向放松）。
         :param accuracy: [输入] 路径精度阈值；单位m。
         :param is_sync: [输入] 是否同步等待任务完成。
         :return: int，1表示成功，-1表示失败。
         """
-        return self._left.move_flow_pose(target_pos, line_theta_weight,
+        return self._left.move_flow_pose(target_pos, line_gain_threshold,
                                          accuracy, is_sync)
 
     def set_left_gripper(self, pos: float, tau: float = 10) -> int:
@@ -2467,78 +2490,128 @@ class CArmDualBot:
         return self._left.forward_kine_array(tool_index, jnt_value, quat_pose)
 
     def low_left_pv_command(self, pos: list, vel: list, data: dict) -> int:
-        """发送左臂PV指令；pos[输入]单位rad，vel[输入]单位rad/s，
-        data[输出]为底层状态字典；数组长度均为左臂dof。返回1成功、-1失败。
+        """发送左臂底层位置/速度（PV）控制指令。
+
+        :param pos: [输入] 目标关节位置，长度=左臂dof；单位rad。
+        :param vel: [输入] 目标关节速度，长度=左臂dof；单位rad/s。
+        :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._left.low_pv_command(pos, vel, data)
 
     def low_left_mit_command(self, pos: list, vel: list, tau: list,
-                             kp: list, kd: list, data: dict) -> int:
-        """发送左臂MIT指令。
+                             kp: list, kd: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+        """发送左臂底层 MIT 位置、速度和力矩综合控制指令。
 
-        pos/vel/tau/kp/kd均为[输入]且长度=左臂dof，单位依次为rad、rad/s、
-        Nm、Nm/rad、Nm·s/rad；data[输出]为底层状态字典。
-        返回1成功、-1失败。
+        :param pos: [输入] 目标关节位置，长度=左臂dof；单位rad。
+        :param vel: [输入] 目标关节速度，长度=左臂dof；单位rad/s。
+        :param tau: [输入] 前馈关节力矩，长度=左臂dof；单位Nm。
+        :param kp: [输入] 关节位置刚度系数，长度=左臂dof；单位Nm/rad。
+        :param kd: [输入] 关节速度阻尼系数，长度=左臂dof；单位Nm·s/rad。
+        :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :param m_force: [输入] 惯性补偿力矩叠加系数，可选，缺省0。
+        :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
+        :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
+        :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
+        :return: 1 表示成功，-1 表示失败。
         """
-        return self._left.low_mit_command(pos, vel, tau, kp, kd, data)
+        return self._left.low_mit_command(pos, vel, tau, kp, kd, data, m_force, c_force, g_force, fric_force)
 
     def low_left_pf_command(self, pos: list, vel: list, tau: list,
-                            data: dict) -> int:
-        """发送左臂PF指令；pos/vel/tau[输入]单位依次为rad、rad/s、
-        Nm，长度=左臂dof；data[输出]为底层状态字典。返回1成功、-1失败。
-        """
-        return self._left.low_pf_command(pos, vel, tau, data)
+                            data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+        """发送左臂底层位置/力矩（PF）混合控制指令。
 
-    def low_left_current_command(self, tau: list, data: dict) -> int:
-        """发送左臂Current指令；tau[输入]为关节力矩，单位Nm、长度=左臂dof；
-        data[输出]为底层状态字典。返回1成功、-1失败。
+        :param pos: [输入] 目标关节位置，长度=左臂dof；单位rad。
+        :param vel: [输入] 目标关节速度，长度=左臂dof；单位rad/s。
+        :param tau: [输入] 前馈关节力矩，长度=左臂dof；单位Nm。
+        :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :param m_force: [输入] 惯性补偿力矩叠加系数，可选，缺省0。
+        :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
+        :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
+        :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
+        :return: 1 表示成功，-1 表示失败。
         """
-        return self._left.low_current_command(tau, data)
+        return self._left.low_pf_command(pos, vel, tau, data, m_force, c_force, g_force, fric_force)
+
+    def low_left_current_command(self, tau: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+        """发送左臂底层 Current 关节力矩控制指令。
+
+        :param tau: [输入] 目标关节力矩，长度=左臂dof；单位Nm。
+        :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :param m_force: [输入] 惯性补偿力矩叠加系数，可选，缺省0。
+        :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
+        :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
+        :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
+        :return: 1 表示成功，-1 表示失败。
+        """
+        return self._left.low_current_command(tau, data, m_force, c_force, g_force, fric_force)
 
     def low_left_set_safety_params(self, updates: dict, current: dict) -> int:
-        """设置左臂Low Mode安全参数，支持部分更新。
+        """设置左臂 Low Mode 安全参数，支持部分更新。
 
-        updates[输入]可包含看门狗超时(ms)、位置差上限(rad)、速度差上限(rad/s)
-        和力矩/力上限(Nm)；current[输出]为四项完整当前参数。返回1成功、-1失败。
+        :param updates: [输入] 待更新参数字典，可包含看门狗超时(ms)、位置差上限(rad)、速度差上限(rad/s)和力矩/力上限(Nm)；数组长度须等于左臂dof，元素为有限正数。
+        :param current: [输出] 四项完整当前安全参数字典。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._left.low_set_safety_params(updates, current)
 
     def low_left_refresh(self, data: dict) -> int:
-        """刷新左臂底层状态；data[输出]为最新状态字典，各字段沿用对应物理单位。
-        返回1成功、-1失败。
+        """刷新一帧左臂底层硬件状态，不下发控制目标。
+
+        :param data: [输出] 最新底层硬件状态字典，各状态量沿用对应物理单位。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._left.low_refresh(data)
 
     def low_left_set_end_effector_ctr(self, pos: list, vel: list, tau: list,
                                       data: dict) -> int:
-        """控制左臂末端电机；pos/vel/tau[输入]单位依次为rad或m、rad/s或m/s、N·m或N；
-        data[输出]为底层状态字典。返回1成功、-1失败。
+        """发送左臂末端执行器电机控制指令。
+
+        :param pos: [输入] 末端执行器电机目标位置；旋转电机单位rad，直线电机单位m。
+        :param vel: [输入] 末端执行器电机目标速度；单位rad/s或m/s。
+        :param tau: [输入] 末端执行器电机目标力矩/力；单位N·m或N。
+        :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._left.low_set_end_effector_ctr(pos, vel, tau, data)
 
     def low_left_set_robot_mode(self, mode: int) -> int:
-        """设置左臂底层模式；mode[输入]为0-IDLE、1-PV、2-MIT、3-CURRENT、4-PF。
-        返回1成功、-1失败。
+        """设置左臂底层运行模式。
+
+        :param mode: [输入] 模式枚举值：0-IDLE、1-PV、2-MIT、3-CURRENT、4-PF。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._left.low_set_robot_mode(mode)
 
     def low_left_set_end_effector_mode(self, mode: int) -> int:
-        """设置左臂末端模式；mode[输入]为末端定义的枚举值。返回1成功、-1失败。"""
+        """设置左臂末端执行器底层运行模式。
+
+        :param mode: [输入] 末端执行器模式枚举值，具体取值由末端执行器定义。
+        :return: 1 表示成功，-1 表示失败。
+        """
         return self._left.low_set_end_effector_mode(mode)
 
     def low_left_set_servo_enable(self, status: bool) -> int:
-        """设置左臂伺服；status[输入]为True上使能、False下使能。
-        返回1成功、-1失败。
+        """设置左臂底层伺服使能状态。
+
+        :param status: [输入] True 上使能，False 下使能。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._left.low_set_servo_enable(status)
 
     def low_left_reset(self, cnt: int = 5) -> int:
-        """复位左臂底层错误；cnt[输入]为最大尝试次数，单位次。返回1成功、-1失败。"""
+        """复位左臂底层错误。
+
+        :param cnt: [输入] 最大复位尝试次数，默认5；单位为次。
+        :return: 1 表示成功，-1 表示失败。
+        """
         return self._left.low_reset(cnt)
 
     def low_left_get_servo_status(self, status: dict) -> int:
-        """获取左臂伺服状态；status[输出]包含模式、连接/使能、温度(°C)、电压(V)和错误信息。
-        返回1成功、-1失败。
+        """获取左臂底层伺服状态。
+
+        :param status: [输出] 伺服状态字典，包含模式、连接/使能、温度(°C)、电压(V)和错误信息。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._left.low_get_servo_status(status)
 
@@ -2714,6 +2787,16 @@ class CArmDualBot:
         :return: list，温度；单位℃。
         """
         return self._right.get_motor_temperature()
+
+    def set_right_drag_params(self, torque_factor: list,
+                              friction_compensation_factor: list) -> int:
+        """设置右臂拖动参数。
+
+        :param torque_factor: [输入] 右臂拖动转矩缩放系数，长度=dof。
+        :param friction_compensation_factor: [输入] 右臂摩擦补偿系数，长度=dof。
+        :return: int，1表示成功，-1表示失败。
+        """
+        return self._right.set_drag_params(torque_factor, friction_compensation_factor)
 
     def get_right_drag_param(self) -> list:
         """获取右臂拖动参数。
@@ -3126,18 +3209,18 @@ class CArmDualBot:
                                           stamps, is_sync)
 
     def move_right_flow_pose(self, target_pos: list,
-                             line_theta_weight: float = 0.5,
+                             line_gain_threshold: float = 0.3,
                              accuracy: float = 0.0001,
                              is_sync: bool = True) -> int:
         """执行右臂连续位姿运动。
 
         :param target_pos: [输入] 目标位姿或位姿轨迹[x,y,z,qx,qy,qz,qw]；位置单位m，姿态为归一化四元数。
-        :param line_theta_weight: [输入] 直线运动姿态插值权重。
+        :param line_gain_threshold: [输入] 直线命令可完成度阈值（缺省 0.3，低于该值时向直扑方向放松）。
         :param accuracy: [输入] 路径精度阈值；单位m。
         :param is_sync: [输入] 是否同步等待任务完成。
         :return: int，1表示成功，-1表示失败。
         """
-        return self._right.move_flow_pose(target_pos, line_theta_weight,
+        return self._right.move_flow_pose(target_pos, line_gain_threshold,
                                           accuracy, is_sync)
 
     def set_right_gripper(self, pos: float, tau: float = 10) -> int:
@@ -3272,78 +3355,128 @@ class CArmDualBot:
         return self._right.forward_kine_array(tool_index, jnt_value, quat_pose)
 
     def low_right_pv_command(self, pos: list, vel: list, data: dict) -> int:
-        """发送右臂PV指令；pos[输入]单位rad，vel[输入]单位rad/s，
-        data[输出]为底层状态字典；数组长度均为右臂dof。返回1成功、-1失败。
+        """发送右臂底层位置/速度（PV）控制指令。
+
+        :param pos: [输入] 目标关节位置，长度=右臂dof；单位rad。
+        :param vel: [输入] 目标关节速度，长度=右臂dof；单位rad/s。
+        :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._right.low_pv_command(pos, vel, data)
 
     def low_right_mit_command(self, pos: list, vel: list, tau: list,
-                              kp: list, kd: list, data: dict) -> int:
-        """发送右臂MIT指令。
+                              kp: list, kd: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+        """发送右臂底层 MIT 位置、速度和力矩综合控制指令。
 
-        pos/vel/tau/kp/kd均为[输入]且长度=右臂dof，单位依次为rad、rad/s、
-        Nm、Nm/rad、Nm·s/rad；data[输出]为底层状态字典。
-        返回1成功、-1失败。
+        :param pos: [输入] 目标关节位置，长度=右臂dof；单位rad。
+        :param vel: [输入] 目标关节速度，长度=右臂dof；单位rad/s。
+        :param tau: [输入] 前馈关节力矩，长度=右臂dof；单位Nm。
+        :param kp: [输入] 关节位置刚度系数，长度=右臂dof；单位Nm/rad。
+        :param kd: [输入] 关节速度阻尼系数，长度=右臂dof；单位Nm·s/rad。
+        :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :param m_force: [输入] 惯性补偿力矩叠加系数，可选，缺省0。
+        :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
+        :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
+        :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
+        :return: 1 表示成功，-1 表示失败。
         """
-        return self._right.low_mit_command(pos, vel, tau, kp, kd, data)
+        return self._right.low_mit_command(pos, vel, tau, kp, kd, data, m_force, c_force, g_force, fric_force)
 
     def low_right_pf_command(self, pos: list, vel: list, tau: list,
-                             data: dict) -> int:
-        """发送右臂PF指令；pos/vel/tau[输入]单位依次为rad、rad/s、
-        Nm，长度=右臂dof；data[输出]为底层状态字典。返回1成功、-1失败。
-        """
-        return self._right.low_pf_command(pos, vel, tau, data)
+                             data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+        """发送右臂底层位置/力矩（PF）混合控制指令。
 
-    def low_right_current_command(self, tau: list, data: dict) -> int:
-        """发送右臂Current指令；tau[输入]为关节力矩，单位Nm、长度=右臂dof；
-        data[输出]为底层状态字典。返回1成功、-1失败。
+        :param pos: [输入] 目标关节位置，长度=右臂dof；单位rad。
+        :param vel: [输入] 目标关节速度，长度=右臂dof；单位rad/s。
+        :param tau: [输入] 前馈关节力矩，长度=右臂dof；单位Nm。
+        :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :param m_force: [输入] 惯性补偿力矩叠加系数，可选，缺省0。
+        :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
+        :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
+        :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
+        :return: 1 表示成功，-1 表示失败。
         """
-        return self._right.low_current_command(tau, data)
+        return self._right.low_pf_command(pos, vel, tau, data, m_force, c_force, g_force, fric_force)
+
+    def low_right_current_command(self, tau: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+        """发送右臂底层 Current 关节力矩控制指令。
+
+        :param tau: [输入] 目标关节力矩，长度=右臂dof；单位Nm。
+        :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :param m_force: [输入] 惯性补偿力矩叠加系数，可选，缺省0。
+        :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
+        :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
+        :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
+        :return: 1 表示成功，-1 表示失败。
+        """
+        return self._right.low_current_command(tau, data, m_force, c_force, g_force, fric_force)
 
     def low_right_set_safety_params(self, updates: dict, current: dict) -> int:
-        """设置右臂Low Mode安全参数，支持部分更新。
+        """设置右臂 Low Mode 安全参数，支持部分更新。
 
-        updates[输入]可包含看门狗超时(ms)、位置差上限(rad)、速度差上限(rad/s)
-        和力矩/力上限(Nm)；current[输出]为四项完整当前参数。返回1成功、-1失败。
+        :param updates: [输入] 待更新参数字典，可包含看门狗超时(ms)、位置差上限(rad)、速度差上限(rad/s)和力矩/力上限(Nm)；数组长度须等于右臂dof，元素为有限正数。
+        :param current: [输出] 四项完整当前安全参数字典。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._right.low_set_safety_params(updates, current)
 
     def low_right_refresh(self, data: dict) -> int:
-        """刷新右臂底层状态；data[输出]为最新状态字典，各字段沿用对应物理单位。
-        返回1成功、-1失败。
+        """刷新一帧右臂底层硬件状态，不下发控制目标。
+
+        :param data: [输出] 最新底层硬件状态字典，各状态量沿用对应物理单位。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._right.low_refresh(data)
 
     def low_right_set_end_effector_ctr(self, pos: list, vel: list, tau: list,
                                        data: dict) -> int:
-        """控制右臂末端电机；pos/vel/tau[输入]单位依次为rad或m、rad/s或m/s、N·m或N；
-        data[输出]为底层状态字典。返回1成功、-1失败。
+        """发送右臂末端执行器电机控制指令。
+
+        :param pos: [输入] 末端执行器电机目标位置；旋转电机单位rad，直线电机单位m。
+        :param vel: [输入] 末端执行器电机目标速度；单位rad/s或m/s。
+        :param tau: [输入] 末端执行器电机目标力矩/力；单位N·m或N。
+        :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._right.low_set_end_effector_ctr(pos, vel, tau, data)
 
     def low_right_set_robot_mode(self, mode: int) -> int:
-        """设置右臂底层模式；mode[输入]为0-IDLE、1-PV、2-MIT、3-CURRENT、4-PF。
-        返回1成功、-1失败。
+        """设置右臂底层运行模式。
+
+        :param mode: [输入] 模式枚举值：0-IDLE、1-PV、2-MIT、3-CURRENT、4-PF。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._right.low_set_robot_mode(mode)
 
     def low_right_set_end_effector_mode(self, mode: int) -> int:
-        """设置右臂末端模式；mode[输入]为末端定义的枚举值。返回1成功、-1失败。"""
+        """设置右臂末端执行器底层运行模式。
+
+        :param mode: [输入] 末端执行器模式枚举值，具体取值由末端执行器定义。
+        :return: 1 表示成功，-1 表示失败。
+        """
         return self._right.low_set_end_effector_mode(mode)
 
     def low_right_set_servo_enable(self, status: bool) -> int:
-        """设置右臂伺服；status[输入]为True上使能、False下使能。
-        返回1成功、-1失败。
+        """设置右臂底层伺服使能状态。
+
+        :param status: [输入] True 上使能，False 下使能。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._right.low_set_servo_enable(status)
 
     def low_right_reset(self, cnt: int = 5) -> int:
-        """复位右臂底层错误；cnt[输入]为最大尝试次数，单位次。返回1成功、-1失败。"""
+        """复位右臂底层错误。
+
+        :param cnt: [输入] 最大复位尝试次数，默认5；单位为次。
+        :return: 1 表示成功，-1 表示失败。
+        """
         return self._right.low_reset(cnt)
 
     def low_right_get_servo_status(self, status: dict) -> int:
-        """获取右臂伺服状态；status[输出]包含模式、连接/使能、温度(°C)、电压(V)和错误信息。
-        返回1成功、-1失败。
+        """获取右臂底层伺服状态。
+
+        :param status: [输出] 伺服状态字典，包含模式、连接/使能、温度(°C)、电压(V)和错误信息。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._right.low_get_servo_status(status)
 
@@ -3858,77 +3991,118 @@ class CArmBust(CArmDualBot):
         return self._waist.move_joint_traj(target_pos, [], stamps, is_sync)
 
     def move_waist_flow_pose(self, target_pos: list,
-                             line_theta_weight: float = 0.5,
+                             line_gain_threshold: float = 0.3,
                              accuracy: float = 0.0001,
                              is_sync: bool = True) -> int:
         """执行腰部基于雅可比迭代的位姿运动。"""
         if len(target_pos) != 7:
             return -1
-        return self._waist.move_flow_pose(target_pos, line_theta_weight,
-                                          accuracy, False, is_sync)
+        return self._waist.move_flow_pose(target_pos, line_gain_threshold,
+                                          accuracy, is_sync)
 
     def low_waist_pv_command(self, pos: list, vel: list, data: dict) -> int:
-        """发送腰部PV指令；pos[输入]单位rad，vel[输入]单位rad/s，长度=腰部dof；
-        data[输出]为底层状态字典。返回1成功、-1失败。
+        """发送腰部底层位置/速度（PV）控制指令。
+
+        :param pos: [输入] 目标关节位置，长度=腰部dof；单位rad。
+        :param vel: [输入] 目标关节速度，长度=腰部dof；单位rad/s。
+        :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._waist.low_pv_command(pos, vel, data)
 
     def low_waist_mit_command(self, pos: list, vel: list, tau: list,
-                              kp: list, kd: list, data: dict) -> int:
-        """发送腰部MIT指令。
+                              kp: list, kd: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+        """发送腰部底层 MIT 位置、速度和力矩综合控制指令。
 
-        pos/vel/tau/kp/kd均为[输入]且长度=腰部dof，单位依次为rad、rad/s、
-        Nm、Nm/rad、Nm·s/rad；data[输出]为底层状态字典。
-        返回1成功、-1失败。
+        :param pos: [输入] 目标关节位置，长度=腰部dof；单位rad。
+        :param vel: [输入] 目标关节速度，长度=腰部dof；单位rad/s。
+        :param tau: [输入] 前馈关节力矩，长度=腰部dof；单位Nm。
+        :param kp: [输入] 关节位置刚度系数，长度=腰部dof；单位Nm/rad。
+        :param kd: [输入] 关节速度阻尼系数，长度=腰部dof；单位Nm·s/rad。
+        :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :param m_force: [输入] 惯性补偿力矩叠加系数，可选，缺省0。
+        :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
+        :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
+        :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
+        :return: 1 表示成功，-1 表示失败。
         """
-        return self._waist.low_mit_command(pos, vel, tau, kp, kd, data)
+        return self._waist.low_mit_command(pos, vel, tau, kp, kd, data, m_force, c_force, g_force, fric_force)
 
     def low_waist_pf_command(self, pos: list, vel: list, tau: list,
-                             data: dict) -> int:
-        """发送腰部PF指令；pos/vel/tau[输入]单位依次为rad、rad/s、Nm，
-        长度=腰部dof；data[输出]为底层状态字典。返回1成功、-1失败。
-        """
-        return self._waist.low_pf_command(pos, vel, tau, data)
+                             data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+        """发送腰部底层位置/力矩（PF）混合控制指令。
 
-    def low_waist_current_command(self, tau: list, data: dict) -> int:
-        """发送腰部Current指令；tau[输入]为关节力矩，单位Nm、长度=腰部dof；
-        data[输出]为底层状态字典。返回1成功、-1失败。
+        :param pos: [输入] 目标关节位置，长度=腰部dof；单位rad。
+        :param vel: [输入] 目标关节速度，长度=腰部dof；单位rad/s。
+        :param tau: [输入] 前馈关节力矩，长度=腰部dof；单位Nm。
+        :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :param m_force: [输入] 惯性补偿力矩叠加系数，可选，缺省0。
+        :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
+        :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
+        :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
+        :return: 1 表示成功，-1 表示失败。
         """
-        return self._waist.low_current_command(tau, data)
+        return self._waist.low_pf_command(pos, vel, tau, data, m_force, c_force, g_force, fric_force)
+
+    def low_waist_current_command(self, tau: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+        """发送腰部底层 Current 关节力矩控制指令。
+
+        :param tau: [输入] 目标关节力矩，长度=腰部dof；单位Nm。
+        :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :param m_force: [输入] 惯性补偿力矩叠加系数，可选，缺省0。
+        :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
+        :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
+        :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
+        :return: 1 表示成功，-1 表示失败。
+        """
+        return self._waist.low_current_command(tau, data, m_force, c_force, g_force, fric_force)
 
     def low_waist_set_safety_params(self, updates: dict, current: dict) -> int:
-        """设置腰部Low Mode安全参数，支持部分更新。
+        """设置腰部 Low Mode 安全参数，支持部分更新。
 
-        updates[输入]可包含看门狗超时(ms)、位置差上限(rad)、速度差上限(rad/s)
-        和力矩/力上限(Nm)；current[输出]为四项完整当前参数。返回1成功、-1失败。
+        :param updates: [输入] 待更新参数字典，可包含看门狗超时(ms)、位置差上限(rad)、速度差上限(rad/s)和力矩/力上限(Nm)；数组长度须等于腰部dof，元素为有限正数。
+        :param current: [输出] 四项完整当前安全参数字典。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._waist.low_set_safety_params(updates, current)
 
     def low_waist_refresh(self, data: dict) -> int:
-        """刷新腰部底层状态；data[输出]为最新状态字典，各字段沿用对应物理单位。
-        返回1成功、-1失败。
+        """刷新一帧腰部底层硬件状态，不下发控制目标。
+
+        :param data: [输出] 最新底层硬件状态字典，各状态量沿用对应物理单位。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._waist.low_refresh(data)
 
     def low_waist_set_robot_mode(self, mode: int) -> int:
-        """设置腰部底层模式；mode[输入]为0-IDLE、1-PV、2-MIT、3-CURRENT、4-PF。
-        返回1成功、-1失败。
+        """设置腰部底层运行模式。
+
+        :param mode: [输入] 模式枚举值：0-IDLE、1-PV、2-MIT、3-CURRENT、4-PF。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._waist.low_set_robot_mode(mode)
 
     def low_waist_set_servo_enable(self, status: bool) -> int:
-        """设置腰部伺服；status[输入]为True上使能、False下使能。
-        返回1成功、-1失败。
+        """设置腰部底层伺服使能状态。
+
+        :param status: [输入] True 上使能，False 下使能。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._waist.low_set_servo_enable(status)
 
     def low_waist_reset(self, cnt: int = 5) -> int:
-        """复位腰部底层错误；cnt[输入]为最大尝试次数，单位次。返回1成功、-1失败。"""
+        """复位腰部底层错误。
+
+        :param cnt: [输入] 最大复位尝试次数，默认5；单位为次。
+        :return: 1 表示成功，-1 表示失败。
+        """
         return self._waist.low_reset(cnt)
 
     def low_waist_get_servo_status(self, status: dict) -> int:
-        """获取腰部伺服状态；status[输出]包含模式、连接/使能、温度(°C)、电压(V)和错误信息。
-        返回1成功、-1失败。
+        """获取腰部底层伺服状态。
+
+        :param status: [输出] 伺服状态字典，包含模式、连接/使能、温度(°C)、电压(V)和错误信息。
+        :return: 1 表示成功，-1 表示失败。
         """
         return self._waist.low_get_servo_status(status)
 

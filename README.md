@@ -249,6 +249,8 @@ if robot.is_connected():
 
 双臂（`CArmDualBot` / `CArmBust`）使用 `get_left_drag_param()` / `get_right_drag_param()` 与
 `get_left_fric_factor_param()` / `get_right_fric_factor_param()` 分别获取左右臂对应参数。
+使用 `set_left_drag_params(torque_factor, friction_compensation_factor)` /
+`set_right_drag_params(torque_factor, friction_compensation_factor)` 分别设置左右臂拖动参数。
 
 ---
 
@@ -721,14 +723,13 @@ robot.move_line_pose([0.6, 0.1, 0.3, 0.707, 0, 0.707, 0], is_sync=True)
 
 - 描述：关节空间直线运动。
 
-#### `move_flow_pose(target_pos, line_theta_weight=0.5, accuracy=0.0001, move_line=False, is_sync=True, tool=0)`
+#### `move_flow_pose(target_pos, line_gain_threshold=0.3, accuracy=0.0001, is_sync=True, tool=0)`
 
 - 描述：笛卡尔雅可比迭代运动（TASK_FLOW）。
 - 参数：
   - `target_pos` (list): 目标位姿。
-  - `line_theta_weight` (float): 位置/姿态权重（0~1）。
+  - `line_gain_threshold` (float): 直线命令可完成度阈值（缺省 0.3，低于该值时向直扑方向放松）。
   - `accuracy` (float): 收敛精度。
-  - `move_line` (bool): 是否直线运动。
 
 **python**
 
