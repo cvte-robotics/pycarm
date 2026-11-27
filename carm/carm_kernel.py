@@ -2770,7 +2770,7 @@ class Carm:
         }
         return True, params
 
-    def low_pv_command(self, pos, vel) -> tuple:
+    def low_pv_command(self, pos, vel, is_clamp: bool = True) -> tuple:
         """
         发送底层位置速度(PV)控制指令并获取硬件状态
 
@@ -2778,22 +2778,29 @@ class Carm:
 
         :param vel: list, 目标关节速度 (rad/s)
 
+        :param is_clamp: bool, 是否对位置和速度限幅，默认 True
+
         :return: tuple, (success: bool, low_state: dict)
         """
         if not self.__check_input_valid(pos) or not self.__check_input_valid(vel):
             return False, self._low_state
         pos, vel = list(pos), list(vel)
-        if not self.__clip_joints(pos):
-            return False, self._low_state
-        if not self.__clip_joints_vel(vel):
-            return False, self._low_state
+        for name, arr in [("pos", pos), ("vel", vel)]:
+            if self.arm_dof and len(arr) != self.arm_dof:
+                print(f"Error: {name} 维度({len(arr)})与臂自由度({self.arm_dof})不一致")
+                return False, self._low_state
+        if is_clamp:
+            if not self.__clip_joints(pos):
+                return False, self._low_state
+            if not self.__clip_joints_vel(vel):
+                return False, self._low_state
         res = self.request({"command": "PVCommand", "arm_index": self.arm_index,
                            "joint_pos": pos, "joint_vel": vel})
         self.low_state_data = res
         return res.get("recv") == "Task_Recieve", self._low_state
 
     def low_mit_command(self, pos, vel, tau, kp, kd,
-                        m_force=0.0, c_force=0.0, g_force=0.0, fric_force=0.0) -> tuple:
+                        m_force=0.0, c_force=0.0, g_force=0.0, fric_force=0.0, is_clamp: bool = True) -> tuple:
         """
         发送底层MIT综合控制指令并获取硬件状态
 
@@ -2815,6 +2822,8 @@ class Carm:
 
         :param fric_force: float, 摩擦补偿力矩叠加系数 (可选，缺省 0)
 
+        :param is_clamp: bool, 是否对位置和速度限幅，默认 True
+
         :return: tuple, (success: bool, low_state: dict)
         """
         if not self.__check_input_valid(pos) or not self.__check_input_valid(vel):
@@ -2822,14 +2831,15 @@ class Carm:
         if not self.__check_input_valid(tau) or not self.__check_input_valid(kp) or not self.__check_input_valid(kd):
             return False, self._low_state
         pos, vel = list(pos), list(vel)
-        if not self.__clip_joints(pos):
-            return False, self._low_state
-        if not self.__clip_joints_vel(vel):
-            return False, self._low_state
         dof = self.arm_dof
-        for name, arr in [("tau", tau), ("kp", kp), ("kd", kd)]:
+        for name, arr in [("pos", pos), ("vel", vel), ("tau", tau), ("kp", kp), ("kd", kd)]:
             if dof and len(arr) != dof:
                 print(f"Error: {name} 维度({len(arr)})与臂自由度({dof})不一致")
+                return False, self._low_state
+        if is_clamp:
+            if not self.__clip_joints(pos):
+                return False, self._low_state
+            if not self.__clip_joints_vel(vel):
                 return False, self._low_state
         res = self.request({"command": "MITCommand", "arm_index": self.arm_index,
                            "joint_pos": pos, "joint_vel": vel,
@@ -2840,7 +2850,7 @@ class Carm:
         return res.get("recv") == "Task_Recieve", self._low_state
 
     def low_pf_command(self, pos, vel, tau,
-                       m_force=0.0, c_force=0.0, g_force=0.0, fric_force=0.0) -> tuple:
+                       m_force=0.0, c_force=0.0, g_force=0.0, fric_force=0.0, is_clamp: bool = True) -> tuple:
         """
         发送底层位置力矩(PF)混合控制指令并获取硬件状态
 
@@ -2858,19 +2868,22 @@ class Carm:
 
         :param fric_force: float, 摩擦补偿力矩叠加系数 (可选，缺省 0)
 
+        :param is_clamp: bool, 是否对位置和速度限幅，默认 True
+
         :return: tuple, (success: bool, low_state: dict)
         """
         if not self.__check_input_valid(pos) or not self.__check_input_valid(vel) or not self.__check_input_valid(tau):
             return False, self._low_state
         pos, vel = list(pos), list(vel)
-        if not self.__clip_joints(pos):
-            return False, self._low_state
-        if not self.__clip_joints_vel(vel):
-            return False, self._low_state
         dof = self.arm_dof
-        for name, arr in [("tau", tau)]:
+        for name, arr in [("pos", pos), ("vel", vel), ("tau", tau)]:
             if dof and len(arr) != dof:
                 print(f"Error: {name} 维度({len(arr)})与臂自由度({dof})不一致")
+                return False, self._low_state
+        if is_clamp:
+            if not self.__clip_joints(pos):
+                return False, self._low_state
+            if not self.__clip_joints_vel(vel):
                 return False, self._low_state
         res = self.request({"command": "PFCommand", "arm_index": self.arm_index,
                            "joint_pos": pos, "joint_vel": vel, "joint_tau": list(tau),
@@ -3038,7 +3051,7 @@ class Carm:
             return True, res.get("tool", tool), res.get("pose", [])
         return False, 0, []
 
-    def low_get_dynamics(self, joint_pos, joint_vel, joint_acc) -> tuple:
+    def low_get_dynamics(self, joint_pos, joint_vel, joint_acc, is_clamp: bool = True) -> tuple:
         """
         利用底层动力学库计算机器人惯性矩阵(M)、科里奥利力与离心力(C)、重力(G)分量
 
@@ -3048,11 +3061,23 @@ class Carm:
 
         :param joint_acc: list, 关节角加速度
 
+        :param is_clamp: bool, 是否对关节位置限幅，默认 True
+
         :return: tuple, (success: bool, tool: int, m_force: list, c_force: list, g_force: list,
                          fric_force: list)
         """
+        for name, arr in [("joint_pos", joint_pos), ("joint_vel", joint_vel),
+                          ("joint_acc", joint_acc)]:
+            if not self.__check_input_valid(arr):
+                return False, 0, [], [], [], []
+            if self.arm_dof and len(arr) != self.arm_dof:
+                print(f"Error: {name} 维度({len(arr)})与臂自由度({self.arm_dof})不一致")
+                return False, 0, [], [], [], []
+        joint_pos = list(joint_pos)
+        if is_clamp and not self.__clip_joints(joint_pos):
+            return False, 0, [], [], [], []
         res = self.request({"command": "getDynamics", "arm_index": self.arm_index,
-                           "joint_pos": list(joint_pos), "joint_vel": list(joint_vel),
+                           "joint_pos": joint_pos, "joint_vel": list(joint_vel),
                            "joint_acc": list(joint_acc)})
         if res.get("recv") == "Task_Recieve":
             return (True, res.get("tool", 0), res.get("m_force", []), res.get("c_force", []),
@@ -3097,6 +3122,50 @@ class Carm:
                 return False, 0, []
             return True, res.get("tool", 0), matrix
         return False, 0, []
+
+    # ------------------------------------------------------------------ #
+    #  直连遥操（directTeleoperation）
+    # ------------------------------------------------------------------ #
+    _DIRECT_TELEOP_STATUS_FIELDS = {
+        "phase": "idle", "running": False, "transport": "", "udp_open": False,
+        "role": "", "arm_index": 0, "frequency_hz": 0.0, "peer_phase": "",
+        "verified": False, "control_replaced": False, "tx_packets": 0,
+        "rx_sequence": 0, "dropped_packets": 0, "last_rx_age_ms": 0.0,
+        "error_msg": "",
+    }
+
+    def direct_teleoperation_start(self, params) -> tuple:
+        """直连遥操启动请求（action=start），对应 C++ CArmKernelImpl。
+
+        :param params: dict，启动参数，须含 session/role/peer_ip/peer_arm_index/
+                       local_port/peer_port/frequency_hz/timeout_ms/Kp/Kd。
+        :return: (success: bool, status: dict)，失败时 status 的 error_msg 给出原因。
+        """
+        req = {"command": "directTeleoperation", "action": "start",
+               "arm_index": self.arm_index}
+        req.update(params)
+        res = self.request(req)
+        return res.get("recv") == "Task_Recieve", self._direct_teleop_status(res)
+
+    def direct_teleoperation_stop(self, session) -> tuple:
+        """直连遥操停止请求（action=stop），对应 C++ CArmKernelImpl。"""
+        res = self.request({"command": "directTeleoperation", "action": "stop",
+                            "arm_index": self.arm_index, "session": session})
+        return res.get("recv") == "Task_Recieve", self._direct_teleop_status(res)
+
+    def direct_teleoperation_status(self, session) -> tuple:
+        """查询直连遥操状态（action=status），对应 C++ CArmKernelImpl。"""
+        res = self.request({"command": "directTeleoperation", "action": "status",
+                            "arm_index": self.arm_index, "session": session})
+        return res.get("recv") == "Task_Recieve", self._direct_teleop_status(res)
+
+    def _direct_teleop_status(self, res) -> dict:
+        """从响应提取状态快照，缺省字段用默认值（对应 C++ DirectTeleopStatus）。"""
+        status = dict(self._DIRECT_TELEOP_STATUS_FIELDS)
+        for key in status:
+            if key in res:
+                status[key] = res[key]
+        return status
 
 
 if __name__ == "__main__":

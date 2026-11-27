@@ -903,30 +903,62 @@ print("Cartesian pose:", pose)
   - `flag` (bool): True 开启，False 关闭。
 - 返回：`int`，1 表示成功，-1 表示失败。
 
+#### 直连遥操（仅 `Carm` 内核）
+
+以下三个接口为关节直连遥操（directTeleoperation）的编排入口，仅在 `Carm`
+内核提供（公开包装类 `CArmSingleCol` / `CArmDualBot` 未暴露）。实时关节数据
+（UDP/内存转发）由控制器完成，SDK 只负责启停与状态查询；使用前需先进入 low_mode。
+
+##### `direct_teleoperation_start(params)`
+
+- 描述：直连遥操启动请求（action=start），返回成功仅表示控制器已接受，握手结果需轮询 status。
+- 输入：`params` (dict)，须含 `session`（16–128 字符）、`role`（"master"/"slave"）、
+  `peer_ip`、`peer_arm_index`、`local_port`、`peer_port`、`frequency_hz`、
+  `timeout_ms`、`Kp`、`Kd`；`Kp`/`Kd` 长度=dof，从臂 `Kp` 必须 >0。
+- 返回：`(success, status)`，`success` 为 bool，`status` 为 dict；失败时
+  `status["error_msg"]` 给出原因。
+
+##### `direct_teleoperation_stop(session)`
+
+- 描述：直连遥操停止请求（action=stop）。
+- 输入：`session` (str)，会话标识。
+- 返回：`(success, status)`，含义同 start。
+
+##### `direct_teleoperation_status(session)`
+
+- 描述：查询直连遥操状态（action=status）。
+- 输入：`session` (str)，会话标识。
+- 返回：`(success, status)`，`status` 含 `phase`、`running`、`transport`、`udp_open`、
+  `role`、`arm_index`、`frequency_hz`、`peer_phase`、`verified`、`control_replaced`、
+  `tx_packets`、`rx_sequence`、`dropped_packets`、`last_rx_age_ms`、`error_msg`。
+
 #### 底层控制指令
 
 以下控制指令均通过输出参数 `data` 写入本次返回的底层硬件状态。
 
-##### `low_pv_command(pos, vel, data)`
+##### `low_pv_command(pos, vel, data, is_clamp=True)`
 
 - 描述：发送底层位置速度(PV)控制指令。
 - 输入：`pos` 为目标关节位置，单位 rad 或 m；`vel` 为目标关节速度，单位
   rad/s 或 m/s。两个数组长度均为 dof。
+- `is_clamp` 默认 `True`，对位置和速度限幅；`False` 时原样下发，仍校验维度和非法数值。
 - 输出：`data` (dict)，本次返回的底层硬件状态。
 - 返回：`int`，1 表示成功，-1 表示失败。
 
-##### `low_mit_command(pos, vel, tau, kp, kd, data)`
+##### `low_mit_command(pos, vel, tau, kp, kd, data, m_force=0.0, c_force=0.0, g_force=0.0, fric_force=0.0, is_clamp=True)`
 
 - 描述：发送底层 MIT 综合控制指令。
 - 输入：`pos`、`vel`、`tau`、`kp`、`kd` 均为长度=dof的列表，单位分别为
   rad或m、rad/s或m/s、N·m或N、N·m/rad或N/m、N·m·s/rad或N·s/m。
+- `is_clamp` 控制位置和速度限幅，默认 `True`；不影响前馈力矩、增益或补偿系数。
 - 输出：`data` (dict)，本次返回的底层硬件状态。
 - 返回：`int`，1 表示成功，-1 表示失败。
 
-##### `low_pf_command(pos, vel, tau, data)`
+##### `low_pf_command(pos, vel, tau, data, m_force=0.0, c_force=0.0, g_force=0.0, fric_force=0.0, is_clamp=True)`
 
 - 描述：发送底层位置力矩(PF)混合控制指令。
 - 输入：`pos`、`vel`、`tau` 的单位分别为 rad或m、rad/s或m/s、N·m或N，长度=dof。
+- `is_clamp` 控制位置和速度限幅，默认 `True`；不影响前馈力矩或补偿系数。
 - 输出：`data` (dict)，本次返回的底层硬件状态。
 - 返回：`int`，1 表示成功，-1 表示失败。
 
@@ -1012,11 +1044,12 @@ print("Cartesian pose:", pose)
 - 输出：`quat_pose=[x,y,z,qx,qy,qz,qw]`，位置单位m、四元数无单位。
 - 返回：`int`，1 表示成功，-1 表示失败。
 
-##### `low_get_dynamics(joint_pos, joint_vel, joint_acc, tool, m_force, c_force, g_force, fric_force)`
+##### `low_get_dynamics(joint_pos, joint_vel, joint_acc, tool, m_force, c_force, g_force, fric_force, is_clamp=True)`
 
 - 描述：计算惯性矩阵(M)、科里奥利力(C)、重力(G)及摩擦力分量。
 - 输入：`joint_pos`、`joint_vel`、`joint_acc` 单位依次为rad或m、rad/s或m/s、
   rad/s²或m/s²。
+- `is_clamp` 仅控制关节位置限幅，默认 `True`
 - 输出：`tool` 为单元素工具编号列表；`m_force`、`c_force`、`g_force` 和
   `fric_force` 分别为惯性、科里奥利/离心、重力及关节摩擦力分量，单位N·m或N。
 - 返回：`int`，1 表示成功，-1 表示失败。

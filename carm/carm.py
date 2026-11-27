@@ -1182,22 +1182,23 @@ class CArmSingleCol:
         current.update(params)
         return 1
 
-    def low_pv_command(self, pos: list, vel: list, data: dict) -> int:
+    def low_pv_command(self, pos: list, vel: list, data: dict, is_clamp: bool = True) -> int:
         """发送底层位置/速度（PV）控制指令。
 
         :param pos: [输入] 目标关节位置，长度=dof；单位rad。
         :param vel: [输入] 目标关节速度，长度=dof；单位rad/s。
         :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :param is_clamp: [输入] 是否对目标位置和速度限幅，默认True。
         :return: 1 表示成功，-1 表示失败。
         """
-        ok, low = self._impl.low_pv_command(pos, vel)
+        ok, low = self._impl.low_pv_command(pos, vel, is_clamp=is_clamp)
         if isinstance(data, dict):
             data.clear()
             data.update(low if isinstance(low, dict) else {})
         return _to_int(ok)
 
     def low_mit_command(self, pos: list, vel: list, tau: list,
-                        kp: list, kd: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+                        kp: list, kd: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0, is_clamp: bool = True) -> int:
         """发送底层 MIT 位置、速度和力矩综合控制指令。
 
         :param pos: [输入] 目标关节位置，长度=dof；单位rad。
@@ -1210,15 +1211,16 @@ class CArmSingleCol:
         :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
         :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
         :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :param is_clamp: [输入] 是否对目标位置和速度限幅，默认True。
         :return: 1 表示成功，-1 表示失败。
         """
-        ok, low = self._impl.low_mit_command(pos, vel, tau, kp, kd, m_force, c_force, g_force, fric_force)
+        ok, low = self._impl.low_mit_command(pos, vel, tau, kp, kd, m_force, c_force, g_force, fric_force, is_clamp=is_clamp)
         if isinstance(data, dict):
             data.clear()
             data.update(low if isinstance(low, dict) else {})
         return _to_int(ok)
 
-    def low_pf_command(self, pos: list, vel: list, tau: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+    def low_pf_command(self, pos: list, vel: list, tau: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0, is_clamp: bool = True) -> int:
         """发送底层位置/力矩（PF）混合控制指令。
 
         :param pos: [输入] 目标关节位置，长度=dof；单位rad。
@@ -1229,9 +1231,10 @@ class CArmSingleCol:
         :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
         :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
         :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :param is_clamp: [输入] 是否对目标位置和速度限幅，默认True。
         :return: 1 表示成功，-1 表示失败。
         """
-        ok, low = self._impl.low_pf_command(pos, vel, tau, m_force, c_force, g_force, fric_force)
+        ok, low = self._impl.low_pf_command(pos, vel, tau, m_force, c_force, g_force, fric_force, is_clamp=is_clamp)
         if isinstance(data, dict):
             data.clear()
             data.update(low if isinstance(low, dict) else {})
@@ -1360,7 +1363,7 @@ class CArmSingleCol:
 
     def low_get_dynamics(self, joint_pos: list, joint_vel: list,
                          joint_acc: list, tool: list, m_force: list,
-                         c_force: list, g_force: list, fric_force: list) -> int:
+                         c_force: list, g_force: list, fric_force: list, is_clamp: bool = True) -> int:
         """计算关节动力学的惯性、科里奥利/离心力、重力及摩擦力分量。
 
         :param joint_pos: [输入] 关节位置，长度=dof；单位rad。
@@ -1371,9 +1374,10 @@ class CArmSingleCol:
         :param c_force: [输出] 科里奥利及离心项关节力矩，长度=dof；单位Nm。
         :param g_force: [输出] 重力项关节力矩，长度=dof；单位Nm。
         :param fric_force: [输出] 摩擦力矩，长度=dof；单位Nm。
+        :param is_clamp: [输入] 是否对关节位置限幅，默认True；速度和加速度不作限幅。
         :return: 1 表示成功，-1 表示失败。
         """
-        ok, result_tool, result_m, result_c, result_g, result_fric = self._impl.low_get_dynamics(joint_pos, joint_vel, joint_acc)
+        ok, result_tool, result_m, result_c, result_g, result_fric = self._impl.low_get_dynamics(joint_pos, joint_vel, joint_acc, is_clamp=is_clamp)
         if not ok:
             return -1
         if isinstance(tool, list):
@@ -2489,18 +2493,19 @@ class CArmDualBot:
         """
         return self._left.forward_kine_array(tool_index, jnt_value, quat_pose)
 
-    def low_left_pv_command(self, pos: list, vel: list, data: dict) -> int:
+    def low_left_pv_command(self, pos: list, vel: list, data: dict, is_clamp: bool = True) -> int:
         """发送左臂底层位置/速度（PV）控制指令。
 
         :param pos: [输入] 目标关节位置，长度=左臂dof；单位rad。
         :param vel: [输入] 目标关节速度，长度=左臂dof；单位rad/s。
         :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :param is_clamp: [输入] 是否对目标位置和速度限幅，默认True。
         :return: 1 表示成功，-1 表示失败。
         """
-        return self._left.low_pv_command(pos, vel, data)
+        return self._left.low_pv_command(pos, vel, data, is_clamp=is_clamp)
 
     def low_left_mit_command(self, pos: list, vel: list, tau: list,
-                             kp: list, kd: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+                             kp: list, kd: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0, is_clamp: bool = True) -> int:
         """发送左臂底层 MIT 位置、速度和力矩综合控制指令。
 
         :param pos: [输入] 目标关节位置，长度=左臂dof；单位rad。
@@ -2513,12 +2518,13 @@ class CArmDualBot:
         :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
         :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
         :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
+        :param is_clamp: [输入] 是否对目标位置和速度限幅，默认True。
         :return: 1 表示成功，-1 表示失败。
         """
-        return self._left.low_mit_command(pos, vel, tau, kp, kd, data, m_force, c_force, g_force, fric_force)
+        return self._left.low_mit_command(pos, vel, tau, kp, kd, data, m_force, c_force, g_force, fric_force, is_clamp=is_clamp)
 
     def low_left_pf_command(self, pos: list, vel: list, tau: list,
-                            data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+                            data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0, is_clamp: bool = True) -> int:
         """发送左臂底层位置/力矩（PF）混合控制指令。
 
         :param pos: [输入] 目标关节位置，长度=左臂dof；单位rad。
@@ -2529,9 +2535,10 @@ class CArmDualBot:
         :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
         :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
         :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
+        :param is_clamp: [输入] 是否对目标位置和速度限幅，默认True。
         :return: 1 表示成功，-1 表示失败。
         """
-        return self._left.low_pf_command(pos, vel, tau, data, m_force, c_force, g_force, fric_force)
+        return self._left.low_pf_command(pos, vel, tau, data, m_force, c_force, g_force, fric_force, is_clamp=is_clamp)
 
     def low_left_current_command(self, tau: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
         """发送左臂底层 Current 关节力矩控制指令。
@@ -2641,7 +2648,7 @@ class CArmDualBot:
     def low_left_get_dynamics(self, joint_pos: list, joint_vel: list,
                               joint_acc: list, tool: list, m_force: list,
                               c_force: list, g_force: list,
-                              fric_force: list) -> int:
+                              fric_force: list, is_clamp: bool = True) -> int:
         """计算左臂动力学。
 
         :param joint_pos: [输入] 关节位置；单位rad。
@@ -2652,10 +2659,11 @@ class CArmDualBot:
         :param c_force: [输出] 科里奥利/离心项力矩；单位Nm。
         :param g_force: [输出] 重力项力矩；单位Nm。
         :param fric_force: [输出] 摩擦力矩；单位Nm。
+        :param is_clamp: [输入] 是否对关节位置限幅，默认True；速度和加速度不作限幅。
         :return: int，1表示成功，-1表示失败。
         """
         return self._left.low_get_dynamics(joint_pos, joint_vel, joint_acc,
-                                           tool, m_force, c_force, g_force, fric_force)
+                                           tool, m_force, c_force, g_force, fric_force, is_clamp=is_clamp)
 
     def low_left_get_jacobian(self, joint_pos: list, tool: list,
                               mat: list) -> int:
@@ -3354,18 +3362,19 @@ class CArmDualBot:
         """
         return self._right.forward_kine_array(tool_index, jnt_value, quat_pose)
 
-    def low_right_pv_command(self, pos: list, vel: list, data: dict) -> int:
+    def low_right_pv_command(self, pos: list, vel: list, data: dict, is_clamp: bool = True) -> int:
         """发送右臂底层位置/速度（PV）控制指令。
 
         :param pos: [输入] 目标关节位置，长度=右臂dof；单位rad。
         :param vel: [输入] 目标关节速度，长度=右臂dof；单位rad/s。
         :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :param is_clamp: [输入] 是否对目标位置和速度限幅，默认True。
         :return: 1 表示成功，-1 表示失败。
         """
-        return self._right.low_pv_command(pos, vel, data)
+        return self._right.low_pv_command(pos, vel, data, is_clamp=is_clamp)
 
     def low_right_mit_command(self, pos: list, vel: list, tau: list,
-                              kp: list, kd: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+                              kp: list, kd: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0, is_clamp: bool = True) -> int:
         """发送右臂底层 MIT 位置、速度和力矩综合控制指令。
 
         :param pos: [输入] 目标关节位置，长度=右臂dof；单位rad。
@@ -3378,12 +3387,13 @@ class CArmDualBot:
         :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
         :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
         :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
+        :param is_clamp: [输入] 是否对目标位置和速度限幅，默认True。
         :return: 1 表示成功，-1 表示失败。
         """
-        return self._right.low_mit_command(pos, vel, tau, kp, kd, data, m_force, c_force, g_force, fric_force)
+        return self._right.low_mit_command(pos, vel, tau, kp, kd, data, m_force, c_force, g_force, fric_force, is_clamp=is_clamp)
 
     def low_right_pf_command(self, pos: list, vel: list, tau: list,
-                             data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+                             data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0, is_clamp: bool = True) -> int:
         """发送右臂底层位置/力矩（PF）混合控制指令。
 
         :param pos: [输入] 目标关节位置，长度=右臂dof；单位rad。
@@ -3394,9 +3404,10 @@ class CArmDualBot:
         :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
         :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
         :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
+        :param is_clamp: [输入] 是否对目标位置和速度限幅，默认True。
         :return: 1 表示成功，-1 表示失败。
         """
-        return self._right.low_pf_command(pos, vel, tau, data, m_force, c_force, g_force, fric_force)
+        return self._right.low_pf_command(pos, vel, tau, data, m_force, c_force, g_force, fric_force, is_clamp=is_clamp)
 
     def low_right_current_command(self, tau: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
         """发送右臂底层 Current 关节力矩控制指令。
@@ -3507,7 +3518,7 @@ class CArmDualBot:
     def low_right_get_dynamics(self, joint_pos: list, joint_vel: list,
                                joint_acc: list, tool: list, m_force: list,
                                c_force: list, g_force: list,
-                               fric_force: list) -> int:
+                               fric_force: list, is_clamp: bool = True) -> int:
         """计算右臂动力学。
 
         :param joint_pos: [输入] 关节位置；单位rad。
@@ -3518,10 +3529,11 @@ class CArmDualBot:
         :param c_force: [输出] 科里奥利/离心项力矩；单位Nm。
         :param g_force: [输出] 重力项力矩；单位Nm。
         :param fric_force: [输出] 摩擦力矩；单位Nm。
+        :param is_clamp: [输入] 是否对关节位置限幅，默认True；速度和加速度不作限幅。
         :return: int，1表示成功，-1表示失败。
         """
         return self._right.low_get_dynamics(joint_pos, joint_vel, joint_acc,
-                                            tool, m_force, c_force, g_force, fric_force)
+                                            tool, m_force, c_force, g_force, fric_force, is_clamp=is_clamp)
 
     def low_right_get_jacobian(self, joint_pos: list, tool: list,
                                mat: list) -> int:
@@ -4000,18 +4012,19 @@ class CArmBust(CArmDualBot):
         return self._waist.move_flow_pose(target_pos, line_gain_threshold,
                                           accuracy, is_sync)
 
-    def low_waist_pv_command(self, pos: list, vel: list, data: dict) -> int:
+    def low_waist_pv_command(self, pos: list, vel: list, data: dict, is_clamp: bool = True) -> int:
         """发送腰部底层位置/速度（PV）控制指令。
 
         :param pos: [输入] 目标关节位置，长度=腰部dof；单位rad。
         :param vel: [输入] 目标关节速度，长度=腰部dof；单位rad/s。
         :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
+        :param is_clamp: [输入] 是否对目标位置和速度限幅，默认True。
         :return: 1 表示成功，-1 表示失败。
         """
-        return self._waist.low_pv_command(pos, vel, data)
+        return self._waist.low_pv_command(pos, vel, data, is_clamp=is_clamp)
 
     def low_waist_mit_command(self, pos: list, vel: list, tau: list,
-                              kp: list, kd: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+                              kp: list, kd: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0, is_clamp: bool = True) -> int:
         """发送腰部底层 MIT 位置、速度和力矩综合控制指令。
 
         :param pos: [输入] 目标关节位置，长度=腰部dof；单位rad。
@@ -4024,12 +4037,13 @@ class CArmBust(CArmDualBot):
         :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
         :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
         :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
+        :param is_clamp: [输入] 是否对目标位置和速度限幅，默认True。
         :return: 1 表示成功，-1 表示失败。
         """
-        return self._waist.low_mit_command(pos, vel, tau, kp, kd, data, m_force, c_force, g_force, fric_force)
+        return self._waist.low_mit_command(pos, vel, tau, kp, kd, data, m_force, c_force, g_force, fric_force, is_clamp=is_clamp)
 
     def low_waist_pf_command(self, pos: list, vel: list, tau: list,
-                             data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
+                             data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0, is_clamp: bool = True) -> int:
         """发送腰部底层位置/力矩（PF）混合控制指令。
 
         :param pos: [输入] 目标关节位置，长度=腰部dof；单位rad。
@@ -4040,9 +4054,10 @@ class CArmBust(CArmDualBot):
         :param c_force: [输入] 科氏补偿力矩叠加系数，可选，缺省0。
         :param g_force: [输入] 重力补偿力矩叠加系数，可选，缺省0。
         :param fric_force: [输入] 摩擦补偿力矩叠加系数，可选，缺省0。
+        :param is_clamp: [输入] 是否对目标位置和速度限幅，默认True。
         :return: 1 表示成功，-1 表示失败。
         """
-        return self._waist.low_pf_command(pos, vel, tau, data, m_force, c_force, g_force, fric_force)
+        return self._waist.low_pf_command(pos, vel, tau, data, m_force, c_force, g_force, fric_force, is_clamp=is_clamp)
 
     def low_waist_current_command(self, tau: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0) -> int:
         """发送腰部底层 Current 关节力矩控制指令。
