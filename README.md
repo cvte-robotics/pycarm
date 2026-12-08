@@ -237,6 +237,16 @@ if robot.is_connected():
   - `motor_vel` (list): 末端电机最大速度
   - `motor_tau` (list): 末端电机最大力矩
 
+#### `get_eeff_mos_temperature()`
+
+- 描述：获取末端执行器 MOS 温度。
+- 返回：`list[float]`，温度（单位℃）。
+
+#### `get_eeff_motor_temperature()`
+
+- 描述：获取末端执行器电机温度。
+- 返回：`list[float]`，温度（单位℃）。
+
 #### `get_drag_param()`
 
 - 描述：获取各关节拖动转矩常数（拖动模式下的转矩缩放系数）。
@@ -314,6 +324,7 @@ print("Joint positions:", robot.joint_pos)
 - `plan_end_effector_pos` / `vel` / `tau`: 规划值
 - `end_effector_motor_pos` / `vel` / `tau`: 实际电机位置/速度/力矩（列表）
 - `plan_end_effector_motor_pos` / `vel` / `tau`: 规划电机位置/速度/力矩（列表）
+- `end_effector_mos_temperature` / `end_effector_motor_temperature`: 末端执行器 MOS 温度/电机温度（列表，单位℃）
 - `gripper_state`: 夹爪状态（简化，-1/0/1）
 - `gripper_pos` / `tau`: 夹爪位置和力矩（单值）
 - `plan_gripper_pos` / `tau`: 规划夹爪值
@@ -690,11 +701,12 @@ target_pose = [0.5, 0.0, 0.3, 0.707, 0.0, 0.707, 0.0]
 robot.track_pose(target_pose, end_effector=0.02)
 ```
 
-#### `move_joint(pos, desire_time=-1, is_sync=True, tool=0)`
+#### `move_joint(pos, speed: float=100.0, desire_time=-1, is_sync=True, tool=0)`
 
 - 描述：关节空间点到点运动（TASK_MOVJ）。
 - 参数：
   - `pos` (list): 目标关节位置。
+  - `speed` (float): 速度百分比（0~100），默认 100。
   - `desire_time` (float): 期望运动时间（-1 表示自动）。
   - `is_sync` (bool): 是否阻塞等待完成。
   - `tool` (int): 工具号。
@@ -705,11 +717,11 @@ robot.track_pose(target_pose, end_effector=0.02)
 res = robot.move_joint([0.2, -0.3, 0.4, 0, 0, 0], is_sync=True)
 ```
 
-#### `move_pose(pos, desire_time=-1, is_sync=True, tool=0)`
+#### `move_pose(pos, speed: float=100.0, desire_time=-1, is_sync=True, tool=0)`
 
 - 描述：笛卡尔空间点到点运动。
 
-#### `move_line_pose(pos, is_sync=True, tool=0)`
+#### `move_line_pose(pos, speed: float=100.0, is_sync=True, tool=0)`
 
 - 描述：笛卡尔直线运动（TASK_MOVL）。
 
@@ -719,11 +731,11 @@ res = robot.move_joint([0.2, -0.3, 0.4, 0, 0, 0], is_sync=True)
 robot.move_line_pose([0.6, 0.1, 0.3, 0.707, 0, 0.707, 0], is_sync=True)
 ```
 
-#### `move_line_joint(pos, is_sync=True, tool=0)`
+#### `move_line_joint(pos, speed: float=100.0, is_sync=True, tool=0)`
 
 - 描述：关节空间直线运动。
 
-#### `move_flow_pose(target_pos, line_gain_threshold=0.3, accuracy=0.0001, is_sync=True, tool=0)`
+#### `move_flow_pose(target_pos, speed: float=100.0, line_gain_threshold=0.3, accuracy=0.0001, is_sync=True, tool=0)`
 
 - 描述：笛卡尔雅可比迭代运动（TASK_FLOW）。
 - 参数：
@@ -737,7 +749,7 @@ robot.move_line_pose([0.6, 0.1, 0.3, 0.707, 0, 0.707, 0], is_sync=True)
 robot.move_flow_pose([0.6, 0.1, 0.3, 0.707, 0, 0.707, 0], accuracy=0.001)
 ```
 
-#### `move_toppra(targets, speed=100, tool=0, is_joint_val=True, is_sync=True)`
+#### `move_toppra(targets, speed: float=100.0, tool=0, is_joint_val=True, is_sync=True)`
 
 - 描述：基于 TOPPRA 的多点轨迹运动。
 - 参数：
@@ -753,7 +765,7 @@ robot.move_flow_pose([0.6, 0.1, 0.3, 0.707, 0, 0.707, 0], accuracy=0.001)
 robot.move_toppra([[0.1, -0.2, 0.3, 0, 0, 0], [0.2, -0.3, 0.4, 0, 0, 0]], is_joint_val=True)
 ```
 
-#### `move_joint_traj(target_traj, gripper_pos=None, stamps=None, is_sync=True)`
+#### `move_joint_traj(target_traj, speed: float=100.0, gripper_pos=None, stamps=None, is_sync=True)`
 
 - 描述：关节轨迹连续运动。`stamps` 为空时使用 TOPPRA 路径规划，有值时使用 PVT 模式。
 - 参数：
@@ -762,7 +774,7 @@ robot.move_toppra([[0.1, -0.2, 0.3, 0, 0, 0], [0.2, -0.3, 0.4, 0, 0, 0]], is_joi
   - `stamps` (list, optional): 时间戳列表（秒），None 或空时使用 TOPPRA，有值时使用 PVT。
   - `is_sync` (bool): 是否阻塞等待完成。
 
-#### `move_pose_traj(target_traj, gripper_pos=None, stamps=None, is_sync=True)`
+#### `move_pose_traj(target_traj, speed: float=100.0, gripper_pos=None, stamps=None, is_sync=True)`
 
 - 描述：位姿轨迹连续运动。`stamps` 为空时使用 TOPPRA 路径规划，有值时使用 PVT 模式。
 - 参数：

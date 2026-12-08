@@ -519,6 +519,20 @@ class CArmSingleCol:
         """
         return self._impl.end_effector_tau
 
+    def get_eeff_mos_temperature(self) -> list:
+        """获取末端执行器MOS温度。
+
+        :return: list；温度；单位℃。
+        """
+        return self._impl.end_effector_mos_temperature
+
+    def get_eeff_motor_temperature(self) -> list:
+        """获取末端执行器电机温度。
+
+        :return: list；温度；单位℃。
+        """
+        return self._impl.end_effector_motor_temperature
+
     def get_eeff_motor_pos(self) -> list:
         """获取末端执行器电机位置。
 
@@ -762,7 +776,7 @@ class CArmSingleCol:
         :param is_sync: [输入] 是否同步等待任务完成。
         :return: int，1表示成功，-1表示失败。
         """
-        return _to_int(self._impl.move_joint(target_pos, desire_time, is_sync))
+        return _to_int(self._impl.move_joint(target_pos, 100.0, desire_time, is_sync))
 
     def move_pose(self, target_pos: list, desire_time: float = -1,
                   is_sync: bool = True) -> int:
@@ -773,7 +787,7 @@ class CArmSingleCol:
         :param is_sync: [输入] 是否同步等待任务完成。
         :return: int，1表示成功，-1表示失败。
         """
-        return _to_int(self._impl.move_pose(target_pos, desire_time, is_sync))
+        return _to_int(self._impl.move_pose(target_pos, 100.0, desire_time, is_sync))
 
     def move_line_joint(self, target_pos: list, is_sync: bool = True) -> int:
         """执行关节空间直线运动。
@@ -782,7 +796,7 @@ class CArmSingleCol:
         :param is_sync: [输入] 是否同步等待任务完成。
         :return: int，1表示成功，-1表示失败。
         """
-        return _to_int(self._impl.move_line_joint(target_pos, is_sync))
+        return _to_int(self._impl.move_line_joint(target_pos, 100.0, is_sync))
 
     def move_line_pose(self, target_pos: list, is_sync: bool = True) -> int:
         """执行任务空间直线运动。
@@ -791,7 +805,7 @@ class CArmSingleCol:
         :param is_sync: [输入] 是否同步等待任务完成。
         :return: int，1表示成功，-1表示失败。
         """
-        return _to_int(self._impl.move_line_pose(target_pos, is_sync))
+        return _to_int(self._impl.move_line_pose(target_pos, 100.0, is_sync))
 
     def move_joint_traj(self, target_pos: list, eeff_pos: list = None,
                         stamps: list = None, is_sync: bool = True) -> int:
@@ -803,7 +817,7 @@ class CArmSingleCol:
         :param is_sync: [输入] 是否同步等待任务完成。
         :return: int，1表示成功，-1表示失败。
         """
-        return _to_int(self._impl.move_joint_traj(target_pos, eeff_pos, stamps, is_sync))
+        return _to_int(self._impl.move_joint_traj(target_pos, 100.0, eeff_pos, stamps, is_sync))
 
     def move_pose_traj(self, target_pos: list, eeff_pos: list = None,
                        stamps: list = None, is_sync: bool = True) -> int:
@@ -815,7 +829,7 @@ class CArmSingleCol:
         :param is_sync: [输入] 是否同步等待任务完成。
         :return: int，1表示成功，-1表示失败。
         """
-        return _to_int(self._impl.move_pose_traj(target_pos, eeff_pos, stamps, is_sync))
+        return _to_int(self._impl.move_pose_traj(target_pos, 100.0, eeff_pos, stamps, is_sync))
 
     def move_flow_pose(self, target_pos: list, line_gain_threshold: float = 0.3,
                        accuracy: float = 0.0001,
@@ -829,7 +843,7 @@ class CArmSingleCol:
         :return: int，1表示成功，-1表示失败。
         """
         return _to_int(self._impl.move_flow_pose(
-            target_pos, line_gain_threshold, accuracy, is_sync))
+            target_pos, 100.0, line_gain_threshold, accuracy, is_sync))
 
     # ------------------------------------------------------------------ #
     #  示教 / 轨迹复现
@@ -2104,6 +2118,20 @@ class CArmDualBot:
         """
         return self._left.get_eeff_tau()
 
+    def get_left_eeff_mos_temperature(self) -> list:
+        """获取左臂末端执行器MOS温度。
+
+        :return: list；温度；单位℃。
+        """
+        return self._left.get_eeff_mos_temperature()
+
+    def get_left_eeff_motor_temperature(self) -> list:
+        """获取左臂末端执行器电机温度。
+
+        :return: list；温度；单位℃。
+        """
+        return self._left.get_eeff_motor_temperature()
+
     def get_left_eeff_motor_pos(self) -> list:
         """获取左臂末端执行器电机位置。
 
@@ -2925,6 +2953,20 @@ class CArmDualBot:
         :return: list或float，力矩/力；单位N·m或N。
         """
         return self._right.get_eeff_tau()
+
+    def get_right_eeff_mos_temperature(self) -> list:
+        """获取右臂末端执行器MOS温度。
+
+        :return: list；温度；单位℃。
+        """
+        return self._right.get_eeff_mos_temperature()
+
+    def get_right_eeff_motor_temperature(self) -> list:
+        """获取右臂末端执行器电机温度。
+
+        :return: list；温度；单位℃。
+        """
+        return self._right.get_eeff_motor_temperature()
 
     def get_right_eeff_motor_pos(self) -> list:
         """获取右臂末端执行器电机位置。

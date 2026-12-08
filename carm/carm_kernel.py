@@ -2,9 +2,10 @@ import websocket
 import threading
 import json
 import logging
-import uuid
+import itertools
 import time
 import math
+import weakref
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -19,12 +20,9 @@ class Carm:
         self.state = None
         self.low_state_data = None
         self.last_msg = None
-        self.ws = None
         self.arm_index = arm_index
         self.addr = addr
         self.port = port
-        self._retry_delay = 1.0
-        self._max_delay = 10.0
 
         self.ops = {
             "webSendRobotState": lambda msg: self.__cbk_status(msg)
@@ -36,31 +34,22 @@ class Carm:
             "updateRobotState": lambda msg: self.__cbk_update(msg)
         }
 
-        self.res_pool = {}
         self.task_pool = {}
         self.open_ready = threading.Event()
-        self._reconnect_event = threading.Event()
         self.limit = None
         self.eeff_limit = None
         self._running = True
-        self._create_connection() # 确保第一次的 ws 对象先创建出来
-        self.reader = threading.Thread(target=self.__recv_loop, daemon=True)
-        self.reader.start()
+        self._client = None
+        self._attach_client()
 
     def __del__(self):
         self.disconnect()
 
-    def _create_connection(self):
-        """创建 WebSocket 连接（内部使用）"""
-        self.ws = websocket.WebSocketApp(
-            f"ws://{self.addr}:{self.port}",
-            on_open=lambda ws: self.__on_open(ws),
-            on_close=lambda ws, code, close_msg: self.__on_close(ws, code, close_msg),
-            on_message=lambda ws, msg: self.__on_message(ws, msg),
-        )
-        print(f"Connecting to {self.addr}:{self.port}...")
+    def _attach_client(self):
+        self._running = True
+        _CarmClient.attach(self, self.__on_open, self.__on_close,
+                           self.__on_message, self.__fetch_limits)
 
-    # -------------------- 连接管理 --------------------
     def connect(self, addr=None, port=None, timeout=1) -> bool:
         """
         连接到机械臂控制器。
@@ -73,41 +62,24 @@ class Carm:
 
         :return: bool, True 表示连接成功，False 表示失败
         """
+        self.disconnect()
         if addr:
             self.addr = addr
         if port:
             self.port = port
-        self.disconnect()
-        self._running = True
-        self._retry_delay = 1.0
-        self._reconnect_event.clear()
-        self._create_connection()
-        self.reader = threading.Thread(target=self.__recv_loop, daemon=True)
-        self.reader.start()
+        self._attach_client()
         return self.open_ready.wait(timeout)
 
     def disconnect(self) -> None:
-        """断开与机械臂控制器的连接，绝对安全地释放 ws 及停止后台线程"""
-        if not getattr(self, '_running', False) and getattr(self, 'reader', None) is None:
-            return 
-
+        """注销当前臂的回调；最后一个臂断开时关闭共享客户端。"""
         self._running = False
-        self._reconnect_event.set() # 唤醒可能在沉睡（等待重连 delay）的旧线程
-        
-        # 暴力摧毁底层 socket 使得当前卡在 run_forever 的 receive 立即爆错抛出
-        self.__force_close_ws_socket(getattr(self, 'ws', None))
-        self.__abort_all_tasks()
-        
-        old_reader = getattr(self, 'reader', None)
-        self.reader = None  # 剥离当前线程引用，通知旧线程必须退出
-        
-        # 必须死等该旧线程正式退出返回（杜绝它在任何地方死灰复燃产生僵尸分身）
-        if old_reader and old_reader.is_alive() and old_reader is not threading.current_thread():
-            old_reader.join(timeout=3.0) # timeout 3s 防止连接不正确的IP卡死，无timeout 绝对保证断联后后台干净
-            
+        connection = getattr(self, '_client', None)
+        if connection:
+            connection.detach(self)
         self.open_ready.clear()
-        self.ws = None # 完全切断残余连接对象引用
-        print("Disconnected cleanly.")
+        self.__abort_all_tasks()
+        if connection:
+            print("Disconnected cleanly.")
 
     def is_connected(self) -> bool:
         """检查当前是否已连接"""
@@ -363,6 +335,16 @@ class Carm:
         """实际末端执行器力矩（单位：N）"""
         eeff = self._arm_state.get("eeff", {})
         return eeff.get("eeff_tau", [])
+
+    @property
+    def end_effector_mos_temperature(self):
+        """获取末端执行器MOS温度。"""
+        return self._arm_state.get("eeff", {}).get("eeff_mosTemperature", [])
+
+    @property
+    def end_effector_motor_temperature(self):
+        """获取末端执行器电机温度。"""
+        return self._arm_state.get("eeff", {}).get("eeff_motorTemperature", [])
 
     @property
     def end_effector_motor_pos(self):
@@ -1375,11 +1357,13 @@ class Carm:
     #         "eeff_tau": gripper
     #     })
 
-    def move_joint(self, pos, desire_time: float=-1, is_sync=True, tool=0, speed: float=100) -> bool:
+    def move_joint(self, pos, speed: float=100.0, desire_time: float=-1, is_sync=True, tool=0) -> bool:
         """
         关节点的关节空间点到点运动
 
         :param pos: list, 目标关节位置
+
+        :param speed: float, 速度百分比（0~100），默认 100
 
         :param desire_time: float, 期望运动时间（秒），<0 时使用默认速度规划，>=0 时使用 PVT 模式在指定时间内到达
 
@@ -1387,7 +1371,6 @@ class Carm:
 
         :param tool: int, 工具号
 
-        :param speed: float, 速度百分比（0~100），默认 100
         """
         if not self.__check_input_valid(pos):
             return False
@@ -1408,11 +1391,13 @@ class Carm:
             self.__wait_task(res.get("task_key"))
         return res.get("recv") == "Task_Recieve"
 
-    def move_pose(self, pos, desire_time: float=-1, is_sync=True, tool=0, speed: float=100) -> bool:
+    def move_pose(self, pos, speed: float=100.0, desire_time: float=-1, is_sync=True, tool=0) -> bool:
         """
         笛卡尔点的关节空间点到点运动
 
         :param pos: list, 目标位姿 [x, y, z, qx, qy, qz, qw]
+
+        :param speed: float, 速度百分比（0~100），默认 100
 
         :param desire_time: float, 期望运动时间（秒），<0 时使用默认速度规划，>=0 时使用 PVT 模式在指定时间内到达
 
@@ -1420,7 +1405,6 @@ class Carm:
 
         :param tool: int, 工具号
 
-        :param speed: float, 速度百分比（0~100），默认 100
         """
         if not self.__check_input_valid(pos):
             return False
@@ -1441,17 +1425,18 @@ class Carm:
             self.__wait_task(res.get("task_key"))
         return res.get("recv") == "Task_Recieve"
 
-    def move_line_pose(self, pos, is_sync=True, tool=0, speed: float=100) -> bool:
+    def move_line_pose(self, pos, speed: float=100.0, is_sync=True, tool=0) -> bool:
         """
         笛卡尔点的空间直线运动
 
         :param pos: list, 目标位姿 [x, y, z, qx, qy, qz, qw]
 
+        :param speed: float, 速度百分比（0~100），默认 100
+
         :param is_sync: bool, 是否同步等待
 
         :param tool: int, 工具号
 
-        :param speed: float, 速度百分比（0~100），默认 100
         """
         if not self.__check_input_valid(pos):
             return False
@@ -1470,17 +1455,18 @@ class Carm:
             self.__wait_task(res.get("task_key"))
         return res.get("recv") == "Task_Recieve"
 
-    def move_line_joint(self, pos, is_sync=True, tool=0, speed: float=100) -> bool:
+    def move_line_joint(self, pos, speed: float=100.0, is_sync=True, tool=0) -> bool:
         """
         关节点的空间直线运动
 
         :param pos: list, 目标关节位置
 
+        :param speed: float, 速度百分比（0~100），默认 100
+
         :param is_sync: bool, 是否同步等待
 
         :param tool: int, 工具号
 
-        :param speed: float, 速度百分比（0~100），默认 100
         """
         if not self.__check_input_valid(pos):
             return False
@@ -1498,11 +1484,13 @@ class Carm:
             self.__wait_task(res.get("task_key"))
         return res.get("recv") == "Task_Recieve"
 
-    def move_flow_pose(self, target_pos, line_gain_threshold=0.3, accuracy=0.0001, is_sync=True, tool=0, speed: float=100) -> bool:
+    def move_flow_pose(self, target_pos, speed: float=100.0, line_gain_threshold=0.3, accuracy=0.0001, is_sync=True, tool=0) -> bool:
         """
         笛卡尔雅可比迭代运动（TASK_FLOW）
 
         :param target_pos: list, 目标位姿 [x, y, z, qx, qy, qz, qw]
+
+        :param speed: float, 速度百分比（0~100），默认 100，加速度 acc 与 speed 保持一致
 
         :param line_gain_threshold: float, 直线命令可完成度阈值（缺省 0.3，低于该值时向直扑方向放松）
 
@@ -1512,7 +1500,6 @@ class Carm:
 
         :param tool: int, 工具号
 
-        :param speed: float, 速度百分比（0~100），默认 100，加速度 acc 与 speed 保持一致
         """
         if not self.__check_input_valid(target_pos):
             return False
@@ -1540,13 +1527,13 @@ class Carm:
             self.__wait_task(res.get("task_key"))
         return res.get("recv") == "Task_Recieve"
 
-    def move_toppra(self, targets, speed=100, tool=0, is_joint_val=True, is_sync=True) -> bool:
+    def move_toppra(self, targets, speed: float=100.0, tool=0, is_joint_val=True, is_sync=True) -> bool:
         """
         基于 TOPPRA 的多点轨迹运动
 
         :param targets: list, 目标轨迹点列表，关节位置列表或位姿列表 [x, y, z, qx, qy, qz, qw]
 
-        :param speed: int, 速度百分比
+        :param speed: float, 速度百分比
 
         :param tool: int, 工具号
 
@@ -1643,11 +1630,13 @@ class Carm:
             self.__wait_task(res.get("task_key"))
         return res.get("recv") == "Task_Recieve"
 
-    def move_joint_traj(self, target_traj, gripper_pos=None, stamps=None, is_sync=True) -> bool:
+    def move_joint_traj(self, target_traj, speed: float=100.0, gripper_pos=None, stamps=None, is_sync=True) -> bool:
         """
         关节轨迹运动，stamps 为空时使用 TOPPA 路径规划，有值时使用 PVT 模式
 
         :param target_traj: list, 目标关节位置轨迹列表
+
+        :param speed: [输入] 速度百分比，默认100；指定到达时间或有效时间戳时不生效。
 
         :param gripper_pos: list, 夹爪位置列表（仅 PVT 模式生效）
 
@@ -1658,13 +1647,15 @@ class Carm:
         if stamps:
             return self.move_pvt(target_traj, gripper_pos=gripper_pos, stamps=stamps,
                                  is_joint_val=True, is_sync=is_sync)
-        return self.move_toppra(target_traj, is_joint_val=True, is_sync=is_sync)
+        return self.move_toppra(target_traj, speed, is_joint_val=True, is_sync=is_sync)
 
-    def move_pose_traj(self, target_traj, gripper_pos=None, stamps=None, is_sync=True) -> bool:
+    def move_pose_traj(self, target_traj, speed: float=100.0, gripper_pos=None, stamps=None, is_sync=True) -> bool:
         """
         位姿轨迹运动，stamps 为空时使用 TOPPA 路径规划，有值时使用 PVT 模式
 
         :param target_traj: list, 目标笛卡尔位姿轨迹列表
+
+        :param speed: [输入] 速度百分比，默认100；指定到达时间或有效时间戳时不生效。
 
         :param gripper_pos: list, 夹爪位置列表（仅 PVT 模式生效）
 
@@ -1675,7 +1666,7 @@ class Carm:
         if stamps:
             return self.move_pvt(target_traj, gripper_pos=gripper_pos, stamps=stamps,
                                  is_joint_val=False, is_sync=is_sync)
-        return self.move_toppra(target_traj, is_joint_val=False, is_sync=is_sync)
+        return self.move_toppra(target_traj, speed, is_joint_val=False, is_sync=is_sync)
 
     # def move_joint_jog(self, joint_index, dir, speed) -> bool:
     #     """
@@ -1723,7 +1714,7 @@ class Carm:
     #     })
     #     return res.get("recv") == "Task_Recieve"
 
-    # def move_3p_arc(self, arc_pos, speed=100, dir=True, angle=-1, tool=0, is_joint_val=True, is_sync=True) -> bool:
+    # def move_3p_arc(self, arc_pos, speed: float=100.0, dir=True, angle=-1, tool=0, is_joint_val=True, is_sync=True) -> bool:
     #     """
     #     三点圆弧运动
 
@@ -1777,7 +1768,7 @@ class Carm:
     #         self.__wait_task(res.get("task_key"))
     #     return res.get("recv") == "Task_Recieve"
 
-    # def move_center_arc(self, arc_pos, speed=100, dir=True, angle=-1, tool=0, is_joint_val=True, is_sync=True) -> bool:
+    # def move_center_arc(self, arc_pos, speed: float=100.0, dir=True, angle=-1, tool=0, is_joint_val=True, is_sync=True) -> bool:
     #     """
     #     圆心圆弧运动（圆心、经过点、目标点）
 
@@ -1831,7 +1822,7 @@ class Carm:
     #         self.__wait_task(res.get("task_key"))
     #     return res.get("recv") == "Task_Recieve"
 
-    # def move_jump(self, target_cart_pos, start_jump_height, end_jump_height, speed=100, tool=0, is_sync=True) -> bool:
+    # def move_jump(self, target_cart_pos, start_jump_height, end_jump_height, speed: float=100.0, tool=0, is_sync=True) -> bool:
     #     """
     #     跳跃运动（门字形轨迹）
 
@@ -2206,41 +2197,21 @@ class Carm:
         """
         self.call_back["updateRobotState"] = callback
 
-    # -------------------- 请求/响应核心 --------------------
+    # -------------------- 请求/响应（委托共享客户端） --------------------
     def request(self, req, timeout=1):
-        event = threading.Event()
-        task_key = str(uuid.uuid4())
-        req["task_key"] = task_key
-        self.res_pool[task_key] = {"req": req, "event": event}
-        
-        if not self.__send(req):
-            self.res_pool.pop(task_key, None)
+        client = self._client
+        if not client:
+            print("WebSocket not connected, cannot send message.")
             return {'recv': 'Task_Reject', 'errMsg': 'WebSocket not connected'}
-            
-        if not event.wait(timeout=timeout):
-            self.res_pool.pop(task_key, None)
-            return {'recv': 'Task_Reject', 'errMsg': 'Request timed out'}
-            
-        data = self.res_pool.pop(task_key, {})
-        return data.get("res", {'recv': 'Task_Reject', 'errMsg': 'No response data'})
+        return client.request(self, req, timeout)
 
     def send_only(self, req):
-        """仅发送请求，不等待响应"""
-        task_key = str(uuid.uuid4())
-        req["task_key"] = task_key
-        return self.__send(req)
-
-    def __send(self, msg):
-        if self.ws and self.open_ready.is_set():
-            try:
-                self.ws.send(json.dumps(msg))
-                return True
-            except Exception as e:
-                print(f"WebSocket send error: {e}")
-                return False
-        else:
+        """仅发送请求，不等待响应。"""
+        client = self._client
+        if not client:
             print("WebSocket not connected, cannot send message.")
             return False
+        return client.send_only(self, req)
 
     # -------------------- 回调处理 --------------------
     def __cbk_status(self, message):
@@ -2293,81 +2264,32 @@ class Carm:
 
     def __on_open(self, ws):
         self.open_ready.set()
-        self._retry_delay = 1.0  # 连接成功后重置重连延迟
-        print("Connected successfully.")
-        
-        def fetch_limits():
-            try:
-                if self.is_connected():
-                    res = self.get_limits()
-                    if res:
-                        self.limit = res
-                    eeff_res = self.get_eeff_config()
-                    if eeff_res:
-                        self.eeff_limit = eeff_res
-                else: 
-                    print("Not connected, skipping limits fetch.")
-            except Exception as e:
-                print(f"Error fetching limits/eeff_limits: {e}")
-                    
-        threading.Thread(target=fetch_limits, daemon=True).start()
+
+    def __fetch_limits(self):
+        """当前臂的参数初始化，由客户端在接收线程之外调用。"""
+        try:
+            if self.is_connected():
+                res = self.get_limits()
+                if res:
+                    self.limit = res
+                eeff_res = self.get_eeff_config()
+                if eeff_res:
+                    self.eeff_limit = eeff_res
+            else:
+                print("Not connected, skipping limits fetch.")
+        except Exception as e:
+            print(f"Error fetching limits/eeff_limits: {e}")
 
     def __on_close(self, ws, code, close_msg):
-        print("Disconnected, please check your --addr", code, close_msg)
         self.open_ready.clear()
-        self.__abort_all_tasks()  # 连接被动断开时，立即中断所有挂起的请求和等待，防止阻塞和不可预知的状态不同步
+        self.__abort_all_tasks()
 
     def __on_message(self, ws, message):
-        try:
-            msg = json.loads(message)
-            self.last_msg = msg
-            cmd = msg.get("command")
-            if not cmd:
-                self.__response_op(msg)
-                return
-            op = self.ops.get(cmd, lambda msg: self.__response_op(msg))
-            op(msg)
-        except Exception as e:
-            print(f"__on_message 异常: {e}, message: {message}")
-
-    def __response_op(self, res):
-        task_key = res.get("task_key", "")
-        data = self.res_pool.get(task_key)
-        if data:
-            data["res"] = res
-            data["event"].set()
-
-    def __recv_loop(self):
-        print("Recv loop started.")
-        current_thread = threading.current_thread()
-        while self._running and getattr(self, 'reader', None) is current_thread:
-            local_ws = getattr(self, 'ws', None)
-            if not local_ws:
-                break
-                
-            try:
-                local_ws.run_forever()
-            except Exception as e:
-                print(f"run_forever 异常: {e}")
-            finally:
-                # 只清理当前活动的连接状态
-                if getattr(self, 'reader', None) is current_thread:
-                    self.open_ready.clear()
-                # 显式关闭并释放资源，防止底层的 sock 泄露与阻塞
-                self.__force_close_ws_socket(local_ws)
-                print("WebSocket connection closed, exiting recv loop iteration.")
-
-            if self._running and getattr(self, 'reader', None) is current_thread:
-                print(f"Connection lost. Reconnecting in {self._retry_delay} seconds...")
-                self._reconnect_event.wait(self._retry_delay)
-                self._reconnect_event.clear() # 重置为下一次 wait
-                # 在等待期间可能调用了 close()，需要再次检查状态以决定是否继续重连
-                if not self._running or getattr(self, 'reader', None) is not current_thread:
-                    break
-                    
-                self._retry_delay = min(self._retry_delay * 1.5, self._max_delay)
-                self._create_connection()
-        print("Recv loop thread exiting.")
+        # JSON 解码及请求响应匹配已经由客户端完成。
+        self.last_msg = message
+        op = self.ops.get(message.get("command"))
+        if op:
+            op(message)
 
     def __wait_task(self, task_key, timeout=999999):
         # 使用独立的 task_key 分离事件，支持多线程并发等待
@@ -2519,38 +2441,9 @@ class Carm:
             event.set()
         self.task_pool.clear()
         
-        for data in list(self.res_pool.values()):  # list 避免迭代中字典大小改变
-            data["event"].set()
-        self.res_pool.clear()
-
-    def __force_close_ws_socket(self, ws_instance):
-        """暴力切断底层的 TCP socket 并彻底关闭 ws_instance，防止泄露或阻塞"""
-        if not ws_instance:
-            return
-        
-        ws_instance.keep_running = False
-        sock_obj = getattr(ws_instance, 'sock', None)
-        
-        if sock_obj:
-            import socket
-            # 依次清理底层的 raw socket 以及 websocket 封装的 socket 对象
-            for s in (getattr(sock_obj, 'sock', None), sock_obj):
-                if not s:
-                    continue
-                try:
-                    s.shutdown(socket.SHUT_RDWR)
-                except Exception:
-                    pass
-                try:
-                    s.close()
-                except Exception:
-                    pass
-            ws_instance.sock = None
-            
-        try:
-            ws_instance.close()
-        except Exception:
-            pass
+        client = self._client
+        if client:
+            client.abort_requests(self)
 
     # -------------------- 底层透传接口 --------------------
     @property
@@ -3166,6 +3059,245 @@ class Carm:
             if key in res:
                 status[key] = res[key]
         return status
+
+
+class _CarmClient:
+    """统一管理控制器连接、接收/初始化线程、请求响应和报文分发。"""
+    _registry = weakref.WeakValueDictionary()
+    _registry_lock = threading.RLock()
+
+    @classmethod
+    def attach(cls, owner, on_open, on_close, on_message, initialize):
+        while True:
+            with cls._registry_lock:
+                key = (owner.addr, owner.port)
+                connection = cls._registry.get(key)
+                if connection is None:
+                    connection = cls(*key)
+                    cls._registry[key] = connection
+            with connection.lock:
+                if connection.stop.is_set():
+                    continue
+                owner._client = connection
+                connection.callbacks[owner] = tuple(
+                    weakref.WeakMethod(callback)
+                    for callback in (on_open, on_close, on_message, initialize))
+                if connection.ready:
+                    on_open(connection.ws)
+                    connection.initialize([connection.callbacks[owner][3]])
+                if connection.reader is None:
+                    connection.reader = threading.Thread(
+                        target=connection.run, daemon=True,
+                        name=f"carm-reader-{owner.addr}:{owner.port}")
+                    connection.reader.start()
+                return
+
+    def __init__(self, addr, port):
+        self.addr, self.port = addr, port
+        self.callbacks = weakref.WeakKeyDictionary()
+        self.lock = threading.RLock()
+        self.stop = threading.Event()
+        self.reader = None
+        self.ws = None
+        self.ready = False
+        self._close_notified = False
+        self.retry_delay = 1.0
+        self.res_pool = {}
+        self._sequence = itertools.count()
+        self.requests_lock = threading.Lock()
+
+    def detach(self, owner):
+        with self.lock:
+            self.callbacks.pop(owner, None)
+            self.abort_requests(owner)
+            owner._client = None
+            last = not self.callbacks
+            if last:
+                self.stop.set()
+                ws = self.ws
+                with self._registry_lock:
+                    key = (self.addr, self.port)
+                    if self._registry.get(key) is self:
+                        self._registry.pop(key, None)
+        if last:
+            self.close_socket(ws)
+            if self.reader and self.reader is not threading.current_thread():
+                self.reader.join(timeout=3)
+
+    @staticmethod
+    def close_socket(ws_instance):
+        """暴力切断底层的 TCP socket 并彻底关闭 ws_instance，防止泄露或阻塞"""
+        if not ws_instance:
+            return
+
+        ws_instance.keep_running = False
+        sock_obj = getattr(ws_instance, 'sock', None)
+
+        if sock_obj:
+            import socket
+            # 依次清理底层的 raw socket 以及 websocket 封装的 socket 对象
+            for s in (getattr(sock_obj, 'sock', None), sock_obj):
+                if not s:
+                    continue
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except Exception:
+                    pass
+                try:
+                    s.close()
+                except Exception:
+                    pass
+            ws_instance.sock = None
+
+        try:
+            ws_instance.close()
+        except Exception:
+            pass
+
+    def abort_requests(self, owner=None):
+        with self.requests_lock:
+            keys = [key for key, data in self.res_pool.items()
+                    if owner is None or data["owner"]() is owner]
+            for key in keys:
+                data = self.res_pool.pop(key)
+                data["event"].set()
+
+    def new_task_key(self):
+        # 与 C++ 一致：时间戳 + 递增序号；调用方持有 requests_lock。
+        return f"{time.time_ns() // 1000}_{next(self._sequence)}"
+
+    def request(self, owner, req, timeout=1):
+        event = threading.Event()
+        data = {"req": req, "event": event, "owner": weakref.ref(owner)}
+        with self.lock:
+            if owner not in self.callbacks or not self.ready:
+                print("WebSocket not connected, cannot send message.")
+                return {'recv': 'Task_Reject', 'errMsg': 'WebSocket not connected'}
+            with self.requests_lock:
+                task_key = self.new_task_key()
+                req["task_key"] = task_key
+                self.res_pool[task_key] = data
+            sent = self.send(req)
+        if not sent:
+            with self.requests_lock:
+                self.res_pool.pop(task_key, None)
+            return {'recv': 'Task_Reject', 'errMsg': 'WebSocket not connected'}
+        completed = event.wait(timeout)
+        with self.requests_lock:
+            self.res_pool.pop(task_key, None)
+        if not completed:
+            return {'recv': 'Task_Reject', 'errMsg': 'Request timed out'}
+        return data.get("res", {'recv': 'Task_Reject', 'errMsg': 'Request cancelled'})
+
+    def send_only(self, owner, req):
+        with self.lock:
+            with self.requests_lock:
+                req["task_key"] = self.new_task_key()
+            return owner in self.callbacks and self.send(req)
+
+    def response(self, message):
+        with self.requests_lock:
+            data = self.res_pool.get(message.get("task_key", ""))
+            if data:
+                data["res"] = message
+                data["event"].set()
+
+    def initialize(self, callbacks):
+        # 参数查询会等待响应，不能阻塞 WebSocket 接收线程。
+        def fetch():
+            for reference in callbacks:
+                callback = reference()
+                if callback and not self.stop.is_set():
+                    callback()
+        threading.Thread(target=fetch, daemon=True,
+                         name=f"carm-init-{self.addr}:{self.port}").start()
+
+    def send(self, message):
+        ws = self.ws
+        if not ws or not self.ready:
+            print("WebSocket not connected, cannot send message.")
+            return False
+        try:
+            ws.send(json.dumps(message))
+            return True
+        except Exception as e:
+            print(f"WebSocket send error: {e}")
+            return False
+
+    def notify(self, event, *args):
+        # Unregister waits for in-flight callbacks before returning.
+        with self.lock:
+            for owner, callbacks in list(self.callbacks.items()):
+                if owner in self.callbacks:
+                    callback = callbacks[event]()
+                    if callback:
+                        try:
+                            callback(*args)
+                        except Exception as e:
+                            if event == 2:
+                                print(f"__on_message 异常: {e}, message: {args[-1]}")
+                            else:
+                                _LOGGER.exception("Carm client callback failed")
+
+    def on_open(self, ws):
+        with self.lock:
+            self._close_notified = False
+            self.ready = True
+            self.retry_delay = 1.0
+            print("Connected successfully.")
+            self.notify(0, ws)
+            self.initialize([callbacks[3] for callbacks in self.callbacks.values()])
+
+    def on_close(self, ws, code, message):
+        with self.lock:
+            if self._close_notified:
+                return
+            self._close_notified = True
+            print("Disconnected, please check your --addr", code, message)
+            self.ready = False
+            self.abort_requests()
+            self.notify(1, ws, code, message)
+
+    def on_message(self, ws, message):
+        try:
+            parsed = json.loads(message)
+        except (ValueError, TypeError) as e:
+            print(f"__on_message 异常: {e}, message: {message}")
+            return
+        if not isinstance(parsed, dict):
+            _LOGGER.warning("Ignoring non-object Carm WebSocket message")
+            return
+        self.response(parsed)
+        self.notify(2, ws, parsed)
+
+    def run(self):
+        print("Recv loop started.")
+        while not self.stop.is_set():
+            ws = websocket.WebSocketApp(
+                f"ws://{self.addr}:{self.port}",
+                on_open=lambda ws: self.on_open(ws),
+                on_close=lambda ws, code, msg: self.on_close(ws, code, msg),
+                on_message=lambda ws, msg: self.on_message(ws, msg))
+            with self.lock:
+                if self.stop.is_set():
+                    break
+                self.ws = ws
+                self._close_notified = False
+            print(f"Connecting to {self.addr}:{self.port}...")
+            try:
+                ws.run_forever()
+            except Exception as e:
+                print(f"run_forever 异常: {e}")
+            finally:
+                self.on_close(ws, None, 'connection closed')
+                self.close_socket(ws)
+                print("WebSocket connection closed, exiting recv loop iteration.")
+            if not self.stop.is_set():
+                print(f"Connection lost. Reconnecting in {self.retry_delay} seconds...")
+            if self.stop.wait(self.retry_delay):
+                break
+            self.retry_delay = min(self.retry_delay * 1.5, 10.0)
+        print("Recv loop thread exiting.")
 
 
 if __name__ == "__main__":
