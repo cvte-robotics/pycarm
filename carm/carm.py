@@ -159,6 +159,13 @@ class CArmSingleCol:
         """
         return _to_int(self._impl.set_servo_enable(enable))
 
+    def get_arm_state(self) -> int:
+        """获取整机准备状态。
+
+        :return: int，1 表示准备状态，<1 表示未准备状态。
+        """
+        return self._impl.get_arm_state()
+
     def set_control_mode(self, mode: int) -> int:
         """设置机械臂控制模式。
 
@@ -1592,6 +1599,20 @@ class CArmDualBot:
         :return: int，1表示成功，-1表示失败。
         """
         return self._right.set_servo_enable(enable)
+
+    def get_left_arm_state(self) -> int:
+        """获取左臂准备状态。
+
+        :return: int，1 表示准备状态，<1 表示未准备状态。
+        """
+        return self._left.get_arm_state()
+
+    def get_right_arm_state(self) -> int:
+        """获取右臂准备状态。
+
+        :return: int，1 表示准备状态，<1 表示未准备状态。
+        """
+        return self._right.get_arm_state()
 
     def set_control_mode(self, mode: int) -> int:
         """设置机械臂控制模式。
@@ -3602,12 +3623,12 @@ class CArmDualBot:
 
 
 # ====================================================================== #
-#  CArmBust — 上半身包装（左臂、右臂、两自由度腰部）
+#  CArmBust — 上半身包装（左臂、右臂、腰部）
 # ====================================================================== #
 class CArmBust(CArmDualBot):
     """上半身控制器。
 
-    组合左右七自由度手臂和两自由度腰部。左右臂接口继承自
+    组合左右七自由度手臂和腰部。左右臂接口继承自
     :class:`CArmDualBot`；腰部提供关节空间运动、迭代式任务空间计算
     （``track_waist_pose``、``move_waist_flow_pose``）、关节状态、示教与底层
     关节控制接口；不提供工具、末端执行器、透传及解析解正逆运动学。
@@ -3636,21 +3657,17 @@ class CArmBust(CArmDualBot):
         time.sleep(0.1)
         if self._validate_arm and self.is_connected() and not self._is_specified_arm():
             self.disconnect()
-            raise RuntimeError("CArmBust is designed for D3 arms with a 2 dof waist")
+            raise RuntimeError("CArmBust requires D3 arms and valid joint counts for all three groups")
 
     def _is_specified_arm(self) -> bool:
         before = time.monotonic()
-        status_l = self._left.get_status()
-        status_r = self._right.get_status()
-        status_w = self._waist.get_status()
         while self.is_connected():
             status_l = self._left.get_status()
             status_r = self._right.get_status()
             status_w = self._waist.get_status()
-            if status_l.get("arm_dof", 0) == 7 and "D3" in status_l.get("arm_name", "") \
-                    and status_r.get("arm_dof", 0) == 7 \
-                    and "D3" in status_r.get("arm_name", "") \
-                    and status_w.get("arm_dof", 0) == 2:
+            if (status_l.get("arm_dof", 0) > 0 and "D3" in status_l.get("arm_name", "")
+                    and status_r.get("arm_dof", 0) > 0 and "D3" in status_r.get("arm_name", "")
+                    and status_w.get("arm_dof", 0) > 0):
                 return True
             if time.monotonic() - before > 0.04:
                 break
@@ -3673,7 +3690,7 @@ class CArmBust(CArmDualBot):
         waist_ret = self._waist.connect(server_ip, port, timeout)
         if self._validate_arm and self.is_connected() and not self._is_specified_arm():
             self.disconnect()
-            raise RuntimeError("CArmBust is designed for D3 arms with a 2 dof waist")
+            raise RuntimeError("CArmBust requires D3 arms and valid joint counts for all three groups")
         return 1 if left_ret == 1 and right_ret == 1 and waist_ret == 1 else -1
 
     def disconnect(self) -> int:
@@ -3718,6 +3735,13 @@ class CArmBust(CArmDualBot):
         :return: int，1表示成功，-1表示失败。
         """
         return self._waist.set_servo_enable(enable)
+
+    def get_waist_arm_state(self) -> int:
+        """获取腰部准备状态。
+
+        :return: int，1 表示准备状态，<1 表示未准备状态。
+        """
+        return self._waist.get_arm_state()
 
     def set_control_mode(self, mode: int) -> int:
         """设置机械臂控制模式。
@@ -3892,14 +3916,14 @@ class CArmBust(CArmDualBot):
     def get_waist_joint_pos(self) -> list:
         """获取腰部实际关节位置。
 
-        :return: list或float，位置；单位rad。
+        :return: list或float，位置；旋转腰关节为 rad，直线腰关节为 m。
         """
         return self._waist.get_joint_pos()
 
     def get_waist_joint_vel(self) -> list:
         """获取腰部实际关节速度。
 
-        :return: list或float，速度；单位rad/s。
+        :return: list或float，速度；旋转腰关节为 rad/s，直线腰关节为 m/s。
         """
         return self._waist.get_joint_vel()
 
@@ -3913,14 +3937,14 @@ class CArmBust(CArmDualBot):
     def get_waist_plan_joint_pos(self) -> list:
         """获取腰部规划关节位置。
 
-        :return: list或float，位置；单位rad。
+        :return: list或float，位置；旋转腰关节为 rad，直线腰关节为 m。
         """
         return self._waist.get_plan_joint_pos()
 
     def get_waist_plan_joint_vel(self) -> list:
         """获取腰部规划关节速度。
 
-        :return: list或float，速度；单位rad/s。
+        :return: list或float，速度；旋转腰关节为 rad/s，直线腰关节为 m/s。
         """
         return self._waist.get_plan_joint_vel()
 
@@ -3975,7 +3999,7 @@ class CArmBust(CArmDualBot):
 
         :param left_targets: [输入] 左臂目标关节位置，长度=左臂dof；单位rad。
         :param right_targets: [输入] 右臂目标关节位置，长度=右臂dof；单位rad。
-        :param waist_targets: [输入] 腰部目标关节位置，长度=腰部dof；单位rad。
+        :param waist_targets: [输入] 腰部目标关节位置，长度=腰部dof；旋转腰关节为 rad，直线腰关节为 m。
         :param left_eeff_pos: [输入] 左臂末端执行器目标位置；单位rad或m；负值表示不更新。
         :param right_eeff_pos: [输入] 右臂末端执行器目标位置；单位rad或m；负值表示不更新。
         :return: int，1表示成功，-1表示失败。
@@ -4005,43 +4029,35 @@ class CArmBust(CArmDualBot):
     def track_waist_joint(self, targets: list) -> int:
         """实时跟随腰部关节目标。
 
-        :param targets: [输入] 目标关节位置，长度=腰部dof；单位rad。
+        :param targets: [输入] 目标关节位置，长度=腰部dof；旋转腰关节为 rad，直线腰关节为 m。
         :return: int，1表示成功，-1表示失败。
         """
-        if len(targets) != 2:
-            return -1
         return self._waist.track_joint(targets)
 
     def track_waist_pose(self, targets: list) -> int:
         """实时跟随腰部位姿目标；位姿格式为[x,y,z,qx,qy,qz,qw]。"""
-        if len(targets) != 7:
-            return -1
         return self._waist.track_pose(targets)
 
     def move_waist_joint(self, target_pos: list, desire_time: float = -1,
                          is_sync: bool = True) -> int:
         """执行腰部关节运动。
 
-        :param target_pos: [输入] 目标关节位置，长度=腰部dof；单位rad。
+        :param target_pos: [输入] 目标关节位置，长度=腰部dof；旋转腰关节为 rad，直线腰关节为 m。
         :param desire_time: [输入] 期望运动时间；单位s；负值表示由控制器自动规划。
         :param is_sync: [输入] 是否同步等待任务完成。
         :return: int，1表示成功，-1表示失败。
         """
-        if len(target_pos) != 2:
-            return -1
         return self._waist.move_joint(target_pos, desire_time, is_sync)
 
     def move_waist_joint_traj(self, target_pos: list, stamps: list = None,
                               is_sync: bool = True) -> int:
         """执行腰部关节轨迹运动。
 
-        :param target_pos: [输入] 目标关节位置轨迹；各轨迹点长度=腰部dof，单位rad。
+        :param target_pos: [输入] 目标关节位置轨迹；各轨迹点长度=腰部dof，旋转腰关节为 rad，直线腰关节为 m。
         :param stamps: [输入] 各轨迹点时间戳；单位s；None表示自动规划。
         :param is_sync: [输入] 是否同步等待任务完成。
         :return: int，1表示成功，-1表示失败。
         """
-        if not target_pos or any(len(point) != 2 for point in target_pos):
-            return -1
         return self._waist.move_joint_traj(target_pos, [], stamps, is_sync)
 
     def move_waist_flow_pose(self, target_pos: list,
@@ -4049,16 +4065,14 @@ class CArmBust(CArmDualBot):
                              accuracy: float = 0.0001,
                              is_sync: bool = True) -> int:
         """执行腰部基于雅可比迭代的位姿运动。"""
-        if len(target_pos) != 7:
-            return -1
         return self._waist.move_flow_pose(target_pos, line_gain_threshold,
                                           accuracy, is_sync)
 
     def low_waist_pv_command(self, pos: list, vel: list, data: dict, is_clamp: bool = True) -> int:
         """发送腰部底层位置/速度（PV）控制指令。
 
-        :param pos: [输入] 目标关节位置，长度=腰部dof；单位rad。
-        :param vel: [输入] 目标关节速度，长度=腰部dof；单位rad/s。
+        :param pos: [输入] 目标关节位置，长度=腰部dof；旋转腰关节为 rad，直线腰关节为 m。
+        :param vel: [输入] 目标关节速度，长度=腰部dof；旋转腰关节为 rad/s，直线腰关节为 m/s。
         :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
         :param is_clamp: [输入] 是否对目标位置和速度限幅，默认True。
         :return: 1 表示成功，-1 表示失败。
@@ -4069,8 +4083,8 @@ class CArmBust(CArmDualBot):
                               kp: list, kd: list, data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0, is_clamp: bool = True) -> int:
         """发送腰部底层 MIT 位置、速度和力矩综合控制指令。
 
-        :param pos: [输入] 目标关节位置，长度=腰部dof；单位rad。
-        :param vel: [输入] 目标关节速度，长度=腰部dof；单位rad/s。
+        :param pos: [输入] 目标关节位置，长度=腰部dof；旋转腰关节为 rad，直线腰关节为 m。
+        :param vel: [输入] 目标关节速度，长度=腰部dof；旋转腰关节为 rad/s，直线腰关节为 m/s。
         :param tau: [输入] 前馈关节力矩，长度=腰部dof；单位Nm。
         :param kp: [输入] 关节位置刚度系数，长度=腰部dof；单位Nm/rad。
         :param kd: [输入] 关节速度阻尼系数，长度=腰部dof；单位Nm·s/rad。
@@ -4088,8 +4102,8 @@ class CArmBust(CArmDualBot):
                              data: dict, m_force: float = 0.0, c_force: float = 0.0, g_force: float = 0.0, fric_force: float = 0.0, is_clamp: bool = True) -> int:
         """发送腰部底层位置/力矩（PF）混合控制指令。
 
-        :param pos: [输入] 目标关节位置，长度=腰部dof；单位rad。
-        :param vel: [输入] 目标关节速度，长度=腰部dof；单位rad/s。
+        :param pos: [输入] 目标关节位置，长度=腰部dof；旋转腰关节为 rad，直线腰关节为 m。
+        :param vel: [输入] 目标关节速度，长度=腰部dof；旋转腰关节为 rad/s，直线腰关节为 m/s。
         :param tau: [输入] 前馈关节力矩，长度=腰部dof；单位Nm。
         :param data: [输出] 本次指令返回的底层硬件状态字典，各状态量沿用对应物理单位。
         :param m_force: [输入] 惯性补偿力矩叠加系数，可选，缺省0。

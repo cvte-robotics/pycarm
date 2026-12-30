@@ -7,7 +7,7 @@ Python interface for cvte arm.
 - **`Carm`** — 底层 WebSocket 内核（`carm_kernel.py`），基于属性和简单回调的轻量级接口。
 - **`CArmSingleCol`** — 单臂包装类（`carm.py`），方法签名与返回值与 C++ `CArmSingleCol`（`carm_cobot.h`）完全对齐。
 - **`CArmDualBot`** — 双臂包装类（`carm.py`），组合两个 `CArmSingleCol`，方法签名与 C++ `CArmDualBot`（`carm_dual.h`）完全对齐。
-- **`CArmBust`** — 上半身包装类（`carm.py`），组合左右臂与两自由度腰部，对齐 C++ `CArmBust`（`carm_bust.h`）。
+- **`CArmBust`** — 上半身包装类（`carm.py`），组合左右臂与腰部，对齐 C++ `CArmBust`（`carm_bust.h`）。
 
 # Install
 
@@ -70,7 +70,10 @@ bust.set_ready()
 # 可单独控制每个单元
 bust.set_waist_servo_enable(True)
 bust.set_waist_control_mode(1)
-bust.move_waist_joint([0.0, 0.2])
+# 按当前设备选择一条关节指令
+# bust.move_waist_joint([0.35])           # 升降柱（D3_AC_C_LIFT），行程 0.35 m（示例范围 0～0.7 m）
+# bust.move_waist_joint([0.0, 0.2])       # 双轴旋转腰部（D3_AC_C_BUST），单位 rad
+# bust.move_waist_joint([0.35, 0.0, 0.2]) # 升降柱+双轴腰部（D3_AC_C_BUSTLIFT），单位 m, rad, rad
 
 # 同步开始或停止左右臂、腰部的示教录制
 bust.trajectory_teach(True, "upper_body_demo")
@@ -96,7 +99,7 @@ python3 -m twine upload --repository pypi dist/*
 | `Carm`          | `carm_kernel.py` | —               | 底层 WebSocket 内核，供上层接口调用                          |
 | `CArmSingleCol` | `carm.py`        | `carm_cobot.h` | 单臂包装类，方法签名与返回值约定与 C++ 完全对齐              |
 | `CArmDualBot`   | `carm.py`        | `carm_dual.h`  | 双臂包装类，组合两个 `CArmSingleCol`，共享方法同时操作两臂 |
-| `CArmBust`      | `carm.py`        | `carm_bust.h`  | 上半身包装类，组合左右臂与两自由度腰部 |
+| `CArmBust`      | `carm.py`        | `carm_bust.h`  | 上半身包装类，组合左右臂与腰部 |
 
 ### 返回值约定
 
@@ -125,7 +128,7 @@ python3 -m twine upload --repository pypi dist/*
 
 ### CArmBust 腰部接口
 
-`CArmBust` 继承全部双臂接口，并新增腰部接口：
+`CArmBust` 继承全部双臂接口，并新增腰部接口（旋转腰关节位置/速度单位为 rad、rad/s，直线腰关节为 m、m/s）：
 
 - 独立控制：`set_waist_servo_enable`、`set_waist_control_mode`、`set_waist_collision_config`
 - 关节状态：`get_waist_config`、`get_waist_status`、`get_waist_joint_pos/vel/tau`、`get_waist_plan_joint_pos/vel/tau`、`get_waist_joint_external_tau`
@@ -903,7 +906,7 @@ print("Cartesian pose:", pose)
 底层透传接口提供伺服级高速控制能力。以下签名以公开包装类 `CArmSingleCol`
 为准：函数返回 `1` 表示成功，返回 `-1` 表示失败；标为“输出”的 `list` 或
 `dict` 由函数就地写入。`CArmDualBot` 使用对应的 `low_left_*` / `low_right_*`
-接口，`CArmBust` 的腰部使用 `low_waist_*` 接口，参数方向和单位相同。
+接口，`CArmBust` 的腰部使用 `low_waist_*` 接口（旋转腰关节位置/速度单位为 rad、rad/s，直线腰关节为 m、m/s）。
 
 使用前需调用 `set_low_mode(True)` 进入底层模式。双臂及上半身类的
 `set_low_mode` 保持单路下发。

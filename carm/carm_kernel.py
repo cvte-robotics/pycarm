@@ -640,6 +640,17 @@ class Carm:
         })
         return res.get("recv") == "Task_Recieve"
 
+    def get_arm_state(self) -> int:
+        """
+        获取整机准备状态
+
+        :return: int, 1 表示准备状态，<1 表示未准备状态
+        """
+        res = self.request({"command": "getArmState", "arm_index": self.arm_index})
+        if res.get("recv") != "Task_Recieve":
+            return -1
+        return res.get("ret", -1)
+
     def set_control_mode(self, mode=1) -> bool:
         """
         设置控制模式
